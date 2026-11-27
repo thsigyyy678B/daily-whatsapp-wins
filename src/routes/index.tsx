@@ -1,11 +1,12 @@
+
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
 import { supabase } from "@/lib/supabase";
 import { DriveMedia } from "@/components/drive-media";
 import {
-  ArrowRight, ArrowUpRight, BadgeCheck, Coins, Eye, Gift, Megaphone,
-  Rocket, ShieldCheck, Sparkles, Target, Users, Wallet,
+  ArrowRight, ArrowUpRight, BadgeCheck, Coins, Eye, Gift,
+  Rocket, Sparkles, Users, Wallet,
 } from "lucide-react";
 import { PageShell, Container, Card } from "@/components/ui-kit";
 
@@ -13,7 +14,10 @@ export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
       { title: "Daily WhatsApp Challenge — Do tasks. Get paid daily." },
-      { name: "description", content: "Post brand statuses on WhatsApp. Earn cash for every verified view. Businesses reach real audiences at scale." },
+      {
+        name: "description",
+        content: "Post brand statuses on WhatsApp. Earn cash for every verified view.",
+      },
       { property: "og:title", content: "Daily WhatsApp Challenge" },
       { property: "og:description", content: "Do tasks. Post to WhatsApp status. Get paid." },
     ],
@@ -24,18 +28,25 @@ export const Route = createFileRoute("/")({
 function useCarousel() {
   const [images, setImages] = useState<string[]>([]);
   const [i, setI] = useState(0);
+
   useEffect(() => {
-    supabase.from("settings").select("value").eq("key", "carousel_images").maybeSingle()
+    supabase
+      .from("settings")
+      .select("value")
+      .eq("key", "carousel_images")
+      .maybeSingle()
       .then(({ data }) => {
         const arr = (data?.value as string[] | null) ?? [];
         setImages(arr.filter(Boolean));
       });
   }, []);
+
   useEffect(() => {
     if (images.length < 2) return;
     const t = setInterval(() => setI((v) => (v + 1) % images.length), 6000);
     return () => clearInterval(t);
   }, [images.length]);
+
   return { images, index: i, setIndex: setI };
 }
 
@@ -63,35 +74,74 @@ function Home() {
               <span className="text-gradient-emerald">Post it. Get paid.</span>
             </h1>
 
-            <p className="mx-auto mt-6 max-w-xl animate-fade-up text-base leading-relaxed text-muted-foreground sm:text-lg" style={{ animationDelay: "120ms" }}>
-              India's premium WhatsApp status earning network. Real brands, verified views and instant cash rewards straight to your wallet.
+            <p
+              className="mx-auto mt-6 max-w-xl animate-fade-up text-base leading-relaxed text-muted-foreground sm:text-lg"
+              style={{ animationDelay: "120ms" }}
+            >
+              India's premium WhatsApp status earning network. Real brands,
+              verified views and instant cash rewards straight to your wallet.
             </p>
 
-            <div className="mt-9 flex animate-fade-up flex-wrap justify-center gap-3" style={{ animationDelay: "180ms" }}>
+            <div
+              className="mt-9 flex animate-fade-up flex-wrap justify-center gap-3"
+              style={{ animationDelay: "180ms" }}
+            >
               <Link to="/signup-user" className="btn-premium px-7 py-3.5">
                 Start earning <ArrowRight className="h-4 w-4" />
               </Link>
-              <Link to="/signup-business" className="btn-ghost-emerald px-7 py-3.5">
-                <Megaphone className="h-4 w-4" /> Advertise with us
+              <Link to="/login" className="btn-soft px-6 py-3.5">
+                Sign in
               </Link>
-              <Link to="/login" className="btn-soft px-6 py-3.5">Sign in</Link>
             </div>
           </div>
 
           {/* Floating showcase */}
           <div className="relative mx-auto mt-20 hidden max-w-5xl md:block">
-            <div className="absolute inset-x-10 -top-6 h-64 rounded-full bg-primary/10 blur-3xl" aria-hidden />
+            <div
+              className="absolute inset-x-10 -top-6 h-64 rounded-full bg-primary/10 blur-3xl"
+              aria-hidden
+            />
             <div className="relative grid grid-cols-3 gap-5">
               {[
-                { icon: Wallet, k: "Wallet", t: "Instant credit", d: "Approved tasks hit your balance immediately.", delay: "-1s" },
-                { icon: BadgeCheck, k: "Verification", t: "Human reviewed", d: "Every proof screenshot checked by our team.", delay: "-5s" },
-                { icon: Gift, k: "Rewards", t: "2× coupon mode", d: "Convert balance into double-value coupons.", delay: "-3s" },
+                {
+                  icon: Wallet,
+                  k: "Wallet",
+                  t: "Instant credit",
+                  d: "Approved tasks hit your balance immediately.",
+                  delay: "-1s",
+                },
+                {
+                  icon: BadgeCheck,
+                  k: "Verification",
+                  t: "Human reviewed",
+                  d: "Every proof screenshot checked by our team.",
+                  delay: "-5s",
+                },
+                {
+                  icon: Gift,
+                  k: "Rewards",
+                  t: "2× coupon mode",
+                  d: "Convert balance into double-value coupons.",
+                  delay: "-3s",
+                },
               ].map((c) => (
-                <div key={c.k} className="glass card-lift animate-float rounded-3xl p-6" style={{ animationDelay: c.delay }}>
-                  <div className="icon-tile"><c.icon className="h-5 w-5" /></div>
-                  <div className="mt-5 text-[0.65rem] uppercase tracking-[0.2em] text-muted-foreground">{c.k}</div>
-                  <div className="mt-1 font-display text-lg font-semibold">{c.t}</div>
-                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{c.d}</p>
+                <div
+                  key={c.k}
+                  className="glass card-lift animate-float rounded-3xl p-6"
+                  style={{ animationDelay: c.delay }}
+                >
+                  <div className="icon-tile">
+                    <c.icon className="h-5 w-5" />
+                  </div>
+                  <div className="mt-5 text-[0.65rem] uppercase tracking-[0.2em] text-muted-foreground">
+                    {c.k}
+                  </div>
+                  <div className="mt-1 font-display text-lg font-semibold">
+                    {c.t}
+                  </div>
+                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                    {c.d}
+                  </p>
                 </div>
               ))}
             </div>
@@ -104,7 +154,9 @@ function Home() {
         <Container className="pb-24">
           <div className="mx-auto max-w-2xl text-center">
             <div className="eyebrow justify-center">The loop</div>
-            <h2 className="mt-3 font-display text-3xl font-bold sm:text-4xl">Three steps. No friction.</h2>
+            <h2 className="mt-3 font-display text-3xl font-bold sm:text-4xl">
+              Three steps. No friction.
+            </h2>
             <p className="mx-auto mt-3 max-w-lg text-sm text-muted-foreground sm:text-base">
               A workflow engineered so a payout never takes more than a day.
             </p>
@@ -112,67 +164,80 @@ function Home() {
 
           <div className="mt-12 grid gap-5 md:grid-cols-3">
             {[
-              { icon: Rocket, t: "Pick a task", d: "Choose a free or sponsored brand task from your dashboard." },
-              { icon: Eye, t: "Post to status", d: "Upload the supplied creative to your WhatsApp status for 24 hours." },
-              { icon: Coins, t: "Get paid", d: "Submit proof, admin approves and cash lands in your wallet." },
+              {
+                icon: Rocket,
+                t: "Pick a task",
+                d: "Choose a free or sponsored brand task from your dashboard.",
+              },
+              {
+                icon: Eye,
+                t: "Post to status",
+                d: "Upload the supplied creative to your WhatsApp status for 24 hours.",
+              },
+              {
+                icon: Coins,
+                t: "Get paid",
+                d: "Submit proof, admin approves and cash lands in your wallet.",
+              },
             ].map((f, i) => (
               <Card key={f.t} className="group relative overflow-hidden p-7">
-                <span className="absolute right-5 top-4 font-display text-6xl font-bold text-white/[0.04]">0{i + 1}</span>
-                <div className="icon-tile"><f.icon className="h-5 w-5" /></div>
-                <h3 className="mt-6 font-display text-xl font-semibold">{f.t}</h3>
-                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{f.d}</p>
+                <span className="absolute right-5 top-4 font-display text-6xl font-bold text-white/[0.04]">
+                  0{i + 1}
+                </span>
+                <div className="icon-tile">
+                  <f.icon className="h-5 w-5" />
+                </div>
+                <h3 className="mt-6 font-display text-xl font-semibold">
+                  {f.t}
+                </h3>
+                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                  {f.d}
+                </p>
               </Card>
             ))}
           </div>
         </Container>
       </section>
 
-      {/* TWO CATEGORIES */}
+      {/* EARNER FEATURES */}
       <section>
         <Container className="pb-24">
-          <div className="grid gap-6 lg:grid-cols-2">
-            <Card className="relative overflow-hidden p-8 sm:p-10">
-              <div className="absolute -right-20 -top-20 h-64 w-64 rounded-full bg-primary/15 blur-3xl" aria-hidden />
-              <div className="relative">
-                <div className="eyebrow"><Users className="h-3.5 w-3.5" /> For earners</div>
-                <h3 className="mt-4 font-display text-3xl font-bold sm:text-4xl">Status Hustlers</h3>
-                <p className="mt-4 max-w-md text-sm leading-relaxed text-muted-foreground">
-                  Turn your WhatsApp status into a payday. Free tasks every day, sponsored tasks for serious payouts.
-                </p>
-                <ul className="mt-6 space-y-3 text-sm">
-                  {["Free & sponsored task tiers", "Referral bonus on a friend's first task", "Wallet · UPI · Bank · 2× coupons"].map((li) => (
-                    <li key={li} className="flex items-start gap-2.5 text-muted-foreground">
-                      <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" /> {li}
-                    </li>
-                  ))}
-                </ul>
-                <Link to="/signup-user" className="btn-premium mt-8">
-                  Join as earner <ArrowUpRight className="h-4 w-4" />
-                </Link>
+          <Card className="relative mx-auto max-w-3xl overflow-hidden p-8 sm:p-10">
+            <div
+              className="absolute -right-20 -top-20 h-64 w-64 rounded-full bg-primary/15 blur-3xl"
+              aria-hidden
+            />
+            <div className="relative">
+              <div className="eyebrow">
+                <Users className="h-3.5 w-3.5" /> For earners
               </div>
-            </Card>
-
-            <Card className="relative overflow-hidden p-8 sm:p-10">
-              <div className="absolute -left-20 -top-20 h-64 w-64 rounded-full bg-emerald-glow/12 blur-3xl" aria-hidden />
-              <div className="relative">
-                <div className="eyebrow"><ShieldCheck className="h-3.5 w-3.5" /> For business</div>
-                <h3 className="mt-4 font-display text-3xl font-bold sm:text-4xl">Reach real audiences</h3>
-                <p className="mt-4 max-w-md text-sm leading-relaxed text-muted-foreground">
-                  Pay once. Your creative appears on thousands of genuine WhatsApp statuses with guaranteed reach.
-                </p>
-                <ul className="mt-6 space-y-3 text-sm">
-                  {["Audience curated by category", "Fixed-price, no-surprise campaigns", "Verified view proof per participant"].map((li) => (
-                    <li key={li} className="flex items-start gap-2.5 text-muted-foreground">
-                      <Target className="mt-0.5 h-4 w-4 shrink-0 text-primary" /> {li}
-                    </li>
-                  ))}
-                </ul>
-                <Link to="/signup-business" className="btn-premium mt-8">
-                  Register business <ArrowUpRight className="h-4 w-4" />
-                </Link>
-              </div>
-            </Card>
-          </div>
+              <h3 className="mt-4 font-display text-3xl font-bold sm:text-4xl">
+                Status Hustlers
+              </h3>
+              <p className="mt-4 max-w-md text-sm leading-relaxed text-muted-foreground">
+                Turn your WhatsApp status into a payday. Free tasks every day,
+                sponsored tasks for serious payouts.
+              </p>
+              <ul className="mt-6 space-y-3 text-sm">
+                {[
+                  "Free & sponsored task tiers",
+                  "Referral bonus on a friend's first task",
+                  "Wallet · UPI · Bank · 2× coupons",
+                ].map((li) => (
+                  <li
+                    key={li}
+                    className="flex items-start gap-2.5 text-muted-foreground"
+                  >
+                    <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                    {li}
+                  </li>
+                ))}
+              </ul>
+              <Link to="/signup-user" className="btn-premium mt-8">
+                Join as earner <ArrowUpRight className="h-4 w-4" />
+              </Link>
+            </div>
+          </Card>
         </Container>
       </section>
 
@@ -181,36 +246,66 @@ function Home() {
         <Container className="pb-24">
           <div className="mx-auto max-w-2xl text-center">
             <div className="eyebrow justify-center">Task tiers</div>
-            <h2 className="mt-3 font-display text-3xl font-bold sm:text-4xl">Free tasks and sponsored tasks</h2>
+            <h2 className="mt-3 font-display text-3xl font-bold sm:text-4xl">
+              Free tasks and sponsored tasks
+            </h2>
             <p className="mx-auto mt-3 max-w-lg text-sm text-muted-foreground sm:text-base">
               Two ways to earn from the same WhatsApp status.
             </p>
           </div>
+
           <div className="mt-12 grid gap-5 lg:grid-cols-2">
             <Card className="p-8">
-              <div className="icon-tile"><Coins className="h-5 w-5" /></div>
-              <h3 className="mt-6 font-display text-2xl font-semibold">Free tasks</h3>
+              <div className="icon-tile">
+                <Coins className="h-5 w-5" />
+              </div>
+              <h3 className="mt-6 font-display text-2xl font-semibold">
+                Free tasks
+              </h3>
               <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                Open to every verified earner. Pick a brand task, post the supplied creative and submit your view proof.
+                Open to every verified earner. Pick a brand task, post the
+                supplied creative and submit your view proof.
               </p>
               <ul className="mt-6 space-y-3 text-sm">
-                {["No unlock payment required", "A limited number of free tasks stay live at a time", "Payout fixed per task in ₹"].map((li) => (
-                  <li key={li} className="flex items-start gap-2.5 text-muted-foreground">
-                    <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" /> {li}
+                {[
+                  "No unlock payment required",
+                  "A limited number of free tasks stay live at a time",
+                  "Payout fixed per task in ₹",
+                ].map((li) => (
+                  <li
+                    key={li}
+                    className="flex items-start gap-2.5 text-muted-foreground"
+                  >
+                    <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                    {li}
                   </li>
                 ))}
               </ul>
             </Card>
+
             <Card className="p-8">
-              <div className="icon-tile"><Sparkles className="h-5 w-5" /></div>
-              <h3 className="mt-6 font-display text-2xl font-semibold">Sponsored tasks</h3>
+              <div className="icon-tile">
+                <Sparkles className="h-5 w-5" />
+              </div>
+              <h3 className="mt-6 font-display text-2xl font-semibold">
+                Sponsored tasks
+              </h3>
               <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                Premium brand campaigns with higher payouts. Unlock the slot with a one-time UPI payment, then earn the full task payout.
+                Premium brand campaigns with higher payouts. Unlock the slot
+                with a one-time UPI payment, then earn the full task payout.
               </p>
               <ul className="mt-6 space-y-3 text-sm">
-                {["Scan the generated UPI QR to unlock", "Submit the transaction ID for verification", "Higher payout per verified view target"].map((li) => (
-                  <li key={li} className="flex items-start gap-2.5 text-muted-foreground">
-                    <Target className="mt-0.5 h-4 w-4 shrink-0 text-primary" /> {li}
+                {[
+                  "Scan the generated UPI QR to unlock",
+                  "Submit the transaction ID for verification",
+                  "Higher payout per verified view target",
+                ].map((li) => (
+                  <li
+                    key={li}
+                    className="flex items-start gap-2.5 text-muted-foreground"
+                  >
+                    <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                    {li}
                   </li>
                 ))}
               </ul>
@@ -224,20 +319,45 @@ function Home() {
         <Container className="pb-24">
           <div className="mx-auto max-w-2xl text-center">
             <div className="eyebrow justify-center">The 24-hour window</div>
-            <h2 className="mt-3 font-display text-3xl font-bold sm:text-4xl">Every task runs on one clock</h2>
+            <h2 className="mt-3 font-display text-3xl font-bold sm:text-4xl">
+              Every task runs on one clock
+            </h2>
           </div>
+
           <div className="mt-12 grid gap-5 md:grid-cols-4">
             {[
-              { t: "Hour 0", h: "Assign the task", d: "Confirm the WhatsApp number the status will be posted from." },
-              { t: "Hour 0", h: "Download creative", d: "Grab the brand image straight from the task card." },
-              { t: "Hours 0–18", h: "Keep it live", d: "The status stays on your profile so views accumulate." },
-              { t: "Hours 18–24", h: "Upload proof", d: "Submit your screenshot link and final view count before the window closes." },
+              {
+                t: "Hour 0",
+                h: "Assign the task",
+                d: "Confirm the WhatsApp number the status will be posted from.",
+              },
+              {
+                t: "Hour 0",
+                h: "Download creative",
+                d: "Grab the brand image straight from the task card.",
+              },
+              {
+                t: "Hours 0–18",
+                h: "Keep it live",
+                d: "The status stays on your profile so views accumulate.",
+              },
+              {
+                t: "Hours 18–24",
+                h: "Upload proof",
+                d: "Submit your screenshot link and final view count before the window closes.",
+              },
             ].map((s, i) => (
               <Card key={s.h} className="relative overflow-hidden p-6">
-                <span className="absolute right-4 top-3 font-display text-5xl font-bold text-white/[0.04]">{i + 1}</span>
+                <span className="absolute right-4 top-3 font-display text-5xl font-bold text-white/[0.04]">
+                  {i + 1}
+                </span>
                 <div className="eyebrow">{s.t}</div>
-                <h3 className="mt-4 font-display text-lg font-semibold">{s.h}</h3>
-                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{s.d}</p>
+                <h3 className="mt-4 font-display text-lg font-semibold">
+                  {s.h}
+                </h3>
+                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                  {s.d}
+                </p>
               </Card>
             ))}
           </div>
@@ -249,32 +369,67 @@ function Home() {
         <Container className="pb-24">
           <div className="grid gap-6 lg:grid-cols-[1.3fr_1fr]">
             <Card className="p-8 sm:p-10">
-              <div className="eyebrow"><Wallet className="h-3.5 w-3.5" /> Withdrawals</div>
-              <h3 className="mt-4 font-display text-3xl font-bold">Three ways to take your money out</h3>
+              <div className="eyebrow">
+                <Wallet className="h-3.5 w-3.5" /> Withdrawals
+              </div>
+              <h3 className="mt-4 font-display text-3xl font-bold">
+                Three ways to take your money out
+              </h3>
               <div className="mt-8 grid gap-4 sm:grid-cols-3">
                 {[
-                  { i: Coins, t: "Bank transfer", d: "Account number and IFSC code." },
-                  { i: Wallet, t: "UPI", d: "Straight to your UPI ID." },
-                  { i: Gift, t: "2× coupon", d: "Double your balance in coupon value." },
+                  {
+                    i: Coins,
+                    t: "Bank transfer",
+                    d: "Account number and IFSC code.",
+                  },
+                  {
+                    i: Wallet,
+                    t: "UPI",
+                    d: "Straight to your UPI ID.",
+                  },
+                  {
+                    i: Gift,
+                    t: "2× coupon",
+                    d: "Double your balance in coupon value.",
+                  },
                 ].map((o) => (
-                  <div key={o.t} className="rounded-2xl border border-border bg-white/[0.02] p-5">
-                    <div className="icon-tile"><o.i className="h-4 w-4" /></div>
-                    <div className="mt-4 font-display font-semibold">{o.t}</div>
-                    <p className="mt-1.5 text-sm text-muted-foreground">{o.d}</p>
+                  <div
+                    key={o.t}
+                    className="rounded-2xl border border-border bg-white/[0.02] p-5"
+                  >
+                    <div className="icon-tile">
+                      <o.i className="h-4 w-4" />
+                    </div>
+                    <div className="mt-4 font-display font-semibold">
+                      {o.t}
+                    </div>
+                    <p className="mt-1.5 text-sm text-muted-foreground">
+                      {o.d}
+                    </p>
                   </div>
                 ))}
               </div>
               <p className="mt-6 text-sm text-muted-foreground">
-                Requested amounts are held as “awaiting withdrawal” in your wallet history until the admin marks the payout as done.
+                Requested amounts are held as “awaiting withdrawal” in your
+                wallet history until the admin marks the payout as done.
               </p>
             </Card>
+
             <Card className="relative overflow-hidden p-8 sm:p-10">
-              <div className="absolute -right-16 -bottom-16 h-56 w-56 rounded-full bg-primary/12 blur-3xl" aria-hidden />
+              <div
+                className="absolute -right-16 -bottom-16 h-56 w-56 rounded-full bg-primary/12 blur-3xl"
+                aria-hidden
+              />
               <div className="relative">
-                <div className="eyebrow"><Gift className="h-3.5 w-3.5" /> Referrals</div>
-                <h3 className="mt-4 font-display text-3xl font-bold">Invite once, earn on their first task</h3>
+                <div className="eyebrow">
+                  <Gift className="h-3.5 w-3.5" /> Referrals
+                </div>
+                <h3 className="mt-4 font-display text-3xl font-bold">
+                  Invite once, earn on their first task
+                </h3>
                 <p className="mt-4 text-sm leading-relaxed text-muted-foreground">
-                  Generate your 5-character referral code from the dashboard. When someone signs up with it and completes their first task,
+                  Generate your 5-character referral code from the dashboard.
+                  When someone signs up with it and completes their first task,
                   a share of that payout is credited to your wallet automatically.
                 </p>
                 <Link to="/signup-user" className="btn-ghost-emerald mt-8">
@@ -286,48 +441,40 @@ function Home() {
         </Container>
       </section>
 
-      {/* BUSINESS FLOW */}
-      <section>
-        <Container className="pb-24">
-          <div className="mx-auto max-w-2xl text-center">
-            <div className="eyebrow justify-center"><Megaphone className="h-3.5 w-3.5" /> For advertisers</div>
-            <h2 className="mt-3 font-display text-3xl font-bold sm:text-4xl">Launch a campaign in four steps</h2>
-          </div>
-          <div className="mt-12 grid gap-5 md:grid-cols-4">
-            {[
-              { i: ShieldCheck, t: "Register", d: "Business name, category, team size and target audience." },
-              { i: Eye, t: "Review the package", d: "Price, expected reach and campaign duration, published by the admin." },
-              { i: Rocket, t: "Submit creative", d: "Share your image link and accept the campaign conditions." },
-              { i: BadgeCheck, t: "Pay and go live", d: "Pay via the UPI QR, enter the transaction ID and wait for approval." },
-            ].map((s, i) => (
-              <Card key={s.t} className="relative overflow-hidden p-6">
-                <span className="absolute right-4 top-3 font-display text-5xl font-bold text-white/[0.04]">{i + 1}</span>
-                <div className="icon-tile"><s.i className="h-5 w-5" /></div>
-                <h3 className="mt-5 font-display text-lg font-semibold">{s.t}</h3>
-                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{s.d}</p>
-              </Card>
-            ))}
-          </div>
-        </Container>
-      </section>
-
       {/* FAQ */}
       <section>
         <Container className="pb-24">
           <div className="mx-auto max-w-2xl text-center">
             <div className="eyebrow justify-center">Questions</div>
-            <h2 className="mt-3 font-display text-3xl font-bold sm:text-4xl">Good to know</h2>
+            <h2 className="mt-3 font-display text-3xl font-bold sm:text-4xl">
+              Good to know
+            </h2>
           </div>
+
           <div className="mx-auto mt-10 grid max-w-4xl gap-4 md:grid-cols-2">
             {[
-              { q: "How do I prove my views?", a: "Upload a public image link of your status view screenshot along with the final view count, inside the 18–24 hour window." },
-              { q: "When does the money arrive?", a: "As soon as an admin approves your submission, the task payout is credited to your wallet balance." },
-              { q: "What if my task is rejected?", a: "You'll see the reason: target views not reached, a request to get in touch, or an unlock payment that was not received." },
-              { q: "Do I need any documents?", a: "No. You sign up with your name and WhatsApp number and receive a 4-digit username and password to log in with." },
+              {
+                q: "How do I prove my views?",
+                a: "Upload a public image link of your status view screenshot along with the final view count, inside the 18–24 hour window.",
+              },
+              {
+                q: "When does the money arrive?",
+                a: "As soon as an admin approves your submission, the task payout is credited to your wallet balance.",
+              },
+              {
+                q: "What if my task is rejected?",
+                a: "You'll see the reason: target views not reached, a request to get in touch, or an unlock payment that was not received.",
+              },
+              {
+                q: "Do I need any documents?",
+                a: "No. You sign up with your name and WhatsApp number and receive a 4-digit username and password to log in with.",
+              },
             ].map((f) => (
               <Card key={f.q} className="p-6">
                 <h3 className="font-display text-lg font-semibold">{f.q}</h3>
-                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{f.a}</p>
+                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                  {f.a}
+                </p>
               </Card>
             ))}
           </div>
@@ -335,11 +482,12 @@ function Home() {
       </section>
 
       {/* CAROUSEL */}
-
       {images.length > 0 && (
         <section>
           <Container className="pb-24">
-            <div className="eyebrow"><Sparkles className="h-3.5 w-3.5" /> Featured campaigns</div>
+            <div className="eyebrow">
+              <Sparkles className="h-3.5 w-3.5" /> Featured campaigns
+            </div>
             <div className="glass relative mt-4 aspect-[16/9] w-full overflow-hidden rounded-[1.75rem] sm:aspect-[16/7]">
               {images.map((src, idx) => (
                 <DriveMedia
@@ -352,14 +500,18 @@ function Home() {
                 />
               ))}
               <div className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-4 bg-gradient-to-t from-background via-background/70 to-transparent p-6">
-                <div className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Live on status</div>
+                <div className="text-xs uppercase tracking-[0.2em] text-muted-foreground">
+                  Live on status
+                </div>
                 <div className="flex gap-2">
                   {images.map((_, idx) => (
                     <button
                       key={idx}
                       onClick={() => setIndex(idx)}
                       aria-label={`Show slide ${idx + 1}`}
-                      className={`h-1.5 rounded-full transition-all ${idx === index ? "w-8 bg-primary" : "w-3 bg-white/25"}`}
+                      className={`h-1.5 rounded-full transition-all ${
+                        idx === index ? "w-8 bg-primary" : "w-3 bg-white/25"
+                      }`}
                     />
                   ))}
                 </div>
@@ -377,11 +529,17 @@ function Home() {
             <div className="relative">
               <h2 className="mx-auto max-w-2xl font-display text-3xl font-bold sm:text-4xl">
                 Your status is already being seen.<br />
-                <span className="text-gradient-emerald">Start getting paid for it.</span>
+                <span className="text-gradient-emerald">
+                  Start getting paid for it.
+                </span>
               </h2>
               <div className="mt-8 flex flex-wrap justify-center gap-3">
-                <Link to="/signup-user" className="btn-premium px-7 py-3.5">Create free account <ArrowRight className="h-4 w-4" /></Link>
-                <Link to="/login" className="btn-ghost-emerald px-7 py-3.5">I already have an account</Link>
+                <Link to="/signup-user" className="btn-premium px-7 py-3.5">
+                  Create free account <ArrowRight className="h-4 w-4" />
+                </Link>
+                <Link to="/login" className="btn-ghost-emerald px-7 py-3.5">
+                  I already have an account
+                </Link>
               </div>
             </div>
           </div>
@@ -393,28 +551,68 @@ function Home() {
         <Container className="grid gap-8 py-12 sm:grid-cols-[1.4fr_1fr_1fr]">
           <div>
             <div className="flex items-center gap-2.5">
-              <span className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-emerald-glow to-primary font-display text-sm font-extrabold text-primary-foreground">D</span>
-              <span className="font-display font-bold">Daily WhatsApp Challenge</span>
+              <span className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-emerald-glow to-primary font-display text-sm font-extrabold text-primary-foreground">
+                D
+              </span>
+              <span className="font-display font-bold">
+                Daily WhatsApp Challenge
+              </span>
             </div>
             <p className="mt-4 max-w-xs text-sm text-muted-foreground">
-              A verified WhatsApp status advertising network connecting brands with real everyday audiences.
+              A verified WhatsApp status earning network connecting people with
+              real opportunities.
             </p>
           </div>
+
           <div>
-            <div className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Earners</div>
+            <div className="text-xs uppercase tracking-[0.2em] text-muted-foreground">
+              Earners
+            </div>
             <ul className="mt-4 space-y-2.5 text-sm">
-              <li><Link to="/signup-user" className="text-muted-foreground transition hover:text-primary">Create account</Link></li>
-              <li><Link to="/login" className="text-muted-foreground transition hover:text-primary">Sign in</Link></li>
+              <li>
+                <Link
+                  to="/signup-user"
+                  className="text-muted-foreground transition hover:text-primary"
+                >
+                  Create account
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/login"
+                  className="text-muted-foreground transition hover:text-primary"
+                >
+                  Sign in
+                </Link>
+              </li>
             </ul>
           </div>
+
           <div>
-            <div className="text-xs uppercase tracking-[0.2em] text-muted-foreground">Business</div>
+            <div className="text-xs uppercase tracking-[0.2em] text-muted-foreground">
+              Account
+            </div>
             <ul className="mt-4 space-y-2.5 text-sm">
-              <li><Link to="/signup-business" className="text-muted-foreground transition hover:text-primary">Register</Link></li>
-              <li><Link to="/business" className="text-muted-foreground transition hover:text-primary">Campaign console</Link></li>
+              <li>
+                <Link
+                  to="/login"
+                  className="text-muted-foreground transition hover:text-primary"
+                >
+                  Member login
+                </Link>
+              </li>
+              <li>
+                <Link
+                  to="/signup-user"
+                  className="text-muted-foreground transition hover:text-primary"
+                >
+                  Join the network
+                </Link>
+              </li>
             </ul>
           </div>
         </Container>
+
         <div className="hairline">
           <Container className="py-6 text-center text-xs text-muted-foreground">
             © {new Date().getFullYear()} Daily WhatsApp Challenge. All rights reserved.
