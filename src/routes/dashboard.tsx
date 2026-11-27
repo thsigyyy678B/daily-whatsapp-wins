@@ -1,3 +1,4 @@
+
 import { createPortal } from "react-dom";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, useCallback } from "react";
@@ -6,7 +7,7 @@ import { supabase } from "@/lib/supabase";
 import { getSession } from "@/lib/session";
 import { toast } from "sonner";
 import { Field, inputCls } from "./login";
-import { Download, Eye, Wallet, MessageCircle } from "lucide-react";
+import { Download, Eye, Wallet, MessageCircle, Wrench } from "lucide-react";
 import { DriveMedia } from "@/components/drive-media";
 import { driveToDownload } from "@/lib/supabase";
 import { isCommissionSalePackage } from "@/lib/commission-sale";
@@ -69,6 +70,7 @@ function Dashboard() {
   const [maxFree, setMaxFree] = useState(2);
   const [upi, setUpi] = useState("");
   const [takers, setTakers] = useState<Record<string, number>>({});
+  const [maintenanceMode, setMaintenanceMode] = useState(false);
 
   const [commissionListings, setCommissionListings] = useState<CommissionListing[]>([]);
 
@@ -116,11 +118,11 @@ function Dashboard() {
     });
     setTakers(map);
 
-    // Read key-value settings for UPI and 24h free task limit
+    // Read existing settings, including maintenance mode.
     const { data: settings } = await supabase
       .from("settings")
       .select("key,value")
-      .in("key", ["free_tasks_per_24h", "max_free_tasks", "upi_id"]);
+      .in("key", ["free_tasks_per_24h", "max_free_tasks", "upi_id", "maintenance_mode"]);
 
     settings?.forEach((r) => {
       if (r.key === "free_tasks_per_24h" || r.key === "max_free_tasks") {
@@ -128,6 +130,9 @@ function Dashboard() {
       }
       if (r.key === "upi_id") {
         setUpi(String(r.value ?? ""));
+      }
+      if (r.key === "maintenance_mode") {
+        setMaintenanceMode(r.value === true || r.value === "true");
       }
     });
 
@@ -217,6 +222,22 @@ function Dashboard() {
             </Link>
           </div>
         </div>
+
+        {/* Maintenance notice: existing tasks and wallet remain accessible */}
+        {maintenanceMode && (
+          <div className="mb-6 flex items-start gap-3 rounded-2xl border border-amber-400/30 bg-amber-400/10 p-4">
+            <Wrench className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
+            <div>
+              <div className="text-sm font-semibold text-amber-400">
+                Platform maintenance in progress
+              </div>
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                New tasks are temporarily unavailable. You can still submit proof
+                for tasks you have already taken and access your wallet.
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* Rolling 24-hour limit status banner */}
         <div className="mb-6 rounded-2xl border border-border bg-card/40 p-4 text-xs text-muted-foreground">
@@ -318,7 +339,6 @@ function Dashboard() {
           />
 
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {/* Commission Sale Tasks */}
             {commissionTasks.map((t) => (
               <TaskCard
                 key={t.id}
@@ -327,11 +347,11 @@ function Dashboard() {
                 freeLimitReached={freeLimitReached}
                 upi={upi}
                 takenCount={takers[t.id] || 0}
+                maintenanceMode={maintenanceMode}
                 onDone={load}
               />
             ))}
 
-            {/* Business Campaign Commission Listings */}
             {commissionListings.map((listing) => (
               <CommissionSaleCard key={listing.id} listing={listing} />
             ))}
@@ -360,6 +380,7 @@ function Dashboard() {
                 freeLimitReached={freeLimitReached}
                 upi={upi}
                 takenCount={takers[t.id] || 0}
+                maintenanceMode={maintenanceMode}
                 onDone={load}
               />
             ))}
@@ -522,6 +543,7 @@ function TaskCard({
   freeLimitReached,
   upi,
   takenCount,
+  maintenanceMode,
   onDone,
 }: {
   task: Task;
@@ -529,6 +551,7 @@ function TaskCard({
   freeLimitReached: boolean;
   upi: string;
   takenCount: number;
+  maintenanceMode: boolean;
   onDone: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -541,6 +564,12 @@ function TaskCard({
   const full = hasCapacity && takenCount >= task.max_takers;
 
   async function take() {
+    if (maintenanceMode) {
+      toast.error("New tasks are temporarily unavailable during maintenance.");
+      setOpen(false);
+      return;
+    }
+
     if (!phone.trim()) {
       toast.error("Enter your WhatsApp number");
       return;
@@ -553,25 +582,55 @@ function TaskCard({
 
     setLoading(true);
 
-    const s = getSession();
+    try {
+      // Recheck the admin maintenance setting before assigning a task.
+      const { data: maintenanceSetting, error: maintenanceError } = await supabase
+        .from("settings")
+        .select("value")
+        .eq("key", "maintenance_mode")
+        .maybeSingle();
 
-    // Insert into task_assignments table
-    const { error } = await supabase.from("task_assignments").insert({
-      user_username: s?.username,
-      task_id: task.id,
-      whatsapp_number: phone.trim(),
-      unlock_transaction_id: task.type === "paid" ? txId.trim() : null,
-      status: "assigned",
-    });
+      if (maintenanceError) {
+        toast.error("Could not verify task availability. Please try again.");
+        return;
+      }
 
-    setLoading(false);
+      const isMaintenance =
+        maintenanceSetting?.value === true ||
+        maintenanceSetting?.value === "true";
 
-    if (error) {
-      toast.error(error.message);
-    } else {
-      toast.success("Task assigned! Post to WhatsApp status now.");
-      setOpen(false);
-      onDone();
+      if (isMaintenance) {
+        toast.error("New tasks are temporarily unavailable during maintenance.");
+        setOpen(false);
+        onDone();
+        return;
+      }
+
+      const s = getSession();
+
+      if (!s || s.role !== "user") {
+        toast.error("Please log in again.");
+        return;
+      }
+
+      // Insert into existing task_assignments table.
+      const { error } = await supabase.from("task_assignments").insert({
+        user_username: s.username,
+        task_id: task.id,
+        whatsapp_number: phone.trim(),
+        unlock_transaction_id: task.type === "paid" ? txId.trim() : null,
+        status: "assigned",
+      });
+
+      if (error) {
+        toast.error(error.message);
+      } else {
+        toast.success("Task assigned! Post to WhatsApp status now.");
+        setOpen(false);
+        onDone();
+      }
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -628,7 +687,6 @@ function TaskCard({
           </div>
         )}
 
-        {/* BEFORE TAKING TASK: show commission badge */}
         {!assign && task.commission_sale && (
           <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1 text-[11px] font-semibold text-primary">
             <span>Includes + ₹{task.commission_percent} commission when sold</span>
@@ -642,7 +700,6 @@ function TaskCard({
               Status: <span className="text-primary">{assign.status}</span>
             </div>
 
-            {/* ONLY WHEN TASK IS TAKEN: show commission instructions & contact */}
             {task.commission_sale && (
               <div className="rounded-2xl border border-primary/30 bg-primary/10 p-3 text-xs text-primary-foreground/90">
                 <div className="font-semibold text-primary">
@@ -689,11 +746,13 @@ function TaskCard({
           </div>
         ) : (
           <button
-            disabled={(task.type === "free" && freeLimitReached) || full}
+            disabled={maintenanceMode || (task.type === "free" && freeLimitReached) || full}
             onClick={() => setOpen(true)}
             className="btn-premium mt-4 w-full text-sm"
           >
-            {full
+            {maintenanceMode
+              ? "Temporarily Unavailable"
+              : full
               ? "Task fully occupied"
               : task.type === "free" && freeLimitReached
               ? "24h Free Limit Reached"
@@ -752,10 +811,14 @@ function TaskCard({
 
             <button
               onClick={take}
-              disabled={loading}
+              disabled={loading || maintenanceMode}
               className="btn-premium w-full"
             >
-              {loading ? "Assigning..." : "Confirm & Download"}
+              {maintenanceMode
+                ? "Temporarily Unavailable"
+                : loading
+                ? "Assigning..."
+                : "Confirm & Download"}
             </button>
           </div>
         </Modal>
@@ -789,7 +852,7 @@ function SubmitProof({
 
     setLoading(true);
 
-    // Update task_assignments table
+    // Existing task_assignments proof submission remains available during maintenance.
     const { error } = await supabase
       .from("task_assignments")
       .update({
@@ -900,5 +963,4 @@ function Modal({
     document.body
   );
 }
-
 
