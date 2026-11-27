@@ -1,3 +1,4 @@
+
 import { createPortal } from "react-dom";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
@@ -35,9 +36,6 @@ export const Route = createFileRoute("/admin")({
 const TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaigns", "Withdrawals", "Settings"] as const;
 type Tab = (typeof TABS)[number];
 
-// Silent backend cleanup: an earner account with no task taken in the last
-// 3 days is deleted, together with its assignments, wallet history and
-// withdrawal requests. Runs when the super admin opens the panel.
 const INACTIVITY_DAYS = 3;
 
 async function purgeInactiveUsers(): Promise<number> {
@@ -159,7 +157,6 @@ function Admin() {
           </div>
         </div>
 
-        {/* Accounting & Due Summary */}
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
           <div className="rounded-2xl border border-primary/20 bg-background/40 p-4">
             <div className="text-[11px] uppercase tracking-wider text-muted-foreground">Signup fee (accumulated)</div>
@@ -468,7 +465,6 @@ function TasksTab() {
           <Field label="Max takers (0 = unlimited)"><input type="number" className={inputCls} value={f.max_takers} onChange={(e) => setF({ ...f, max_takers: e.target.value })} /></Field>
         </div>
 
-        {/* Commission Sale Option */}
         <div className="mt-4 rounded-2xl border border-border/50 bg-background/30 p-4">
           <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
             <input
@@ -993,6 +989,31 @@ function SettingsTab() {
 
   return (
     <div className="space-y-6">
+
+      {/* NEW: Platform maintenance control */}
+      <Section title="Platform maintenance">
+        <div className="flex flex-col gap-3">
+          <label className="flex cursor-pointer items-center gap-3 text-sm font-medium">
+            <input
+              type="checkbox"
+              className="h-4 w-4 rounded accent-primary"
+              checked={
+                s.maintenance_mode === true ||
+                s.maintenance_mode === "true"
+              }
+              onChange={(e) => save("maintenance_mode", e.target.checked)}
+            />
+            Enable maintenance mode
+          </label>
+
+          <p className="text-xs text-muted-foreground">
+            When enabled, new registrations and new task assignments will be
+            temporarily unavailable. Existing users can still log in, submit
+            pending task proofs, and access wallet withdrawals.
+          </p>
+        </div>
+      </Section>
+
       <Section title="Payment details">
         <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
           <Field label="Single UPI ID (used for QR code generation)"><input className={inputCls} value={s.upi_id ?? ""} onChange={(e) => upd("upi_id", e.target.value)} /></Field>
