@@ -52,13 +52,14 @@ export function SiteHeader() {
           ? "/dashboard"
           : "/login";
 
-  // Business pages must always return to Network Dot Com.
   const businessPaths = [
     "/network",
     "/signup-business",
     "/business",
     "/status",
   ];
+
+  const isLoginPage = path === "/login";
 
   const homeHref =
     session?.role === "business" || businessPaths.includes(path)
@@ -75,24 +76,48 @@ export function SiteHeader() {
               : ""
           }`}
         >
-          <Link to={homeHref} className="flex min-w-0 items-center gap-2.5">
-            <span className="relative grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-emerald-glow to-primary font-display text-sm font-extrabold text-primary-foreground">
-              <span
-                className="absolute inset-0 rounded-xl bg-primary/40 blur-lg"
-                aria-hidden
-              />
-              <span className="relative">D</span>
-            </span>
+          {isLoginPage ? (
+            <div
+              className="flex min-w-0 cursor-default items-center gap-2.5"
+              aria-disabled="true"
+            >
+              <span className="relative grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-emerald-glow to-primary font-display text-sm font-extrabold text-primary-foreground">
+                <span
+                  className="absolute inset-0 rounded-xl bg-primary/40 blur-lg"
+                  aria-hidden
+                />
+                <span className="relative">D</span>
+              </span>
 
-            <span className="min-w-0">
-              <span className="block truncate font-display text-[0.95rem] font-bold leading-tight tracking-tight">
-                Daily WhatsApp Challenge
+              <span className="min-w-0">
+                <span className="block truncate font-display text-[0.95rem] font-bold leading-tight tracking-tight">
+                  Daily WhatsApp Challenge
+                </span>
+                <span className="hidden text-[0.6rem] uppercase tracking-[0.22em] text-muted-foreground sm:block">
+                  Status earning network
+                </span>
               </span>
-              <span className="hidden text-[0.6rem] uppercase tracking-[0.22em] text-muted-foreground sm:block">
-                Status earning network
+            </div>
+          ) : (
+            <Link to={homeHref} className="flex min-w-0 items-center gap-2.5">
+              <span className="relative grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-emerald-glow to-primary font-display text-sm font-extrabold text-primary-foreground">
+                <span
+                  className="absolute inset-0 rounded-xl bg-primary/40 blur-lg"
+                  aria-hidden
+                />
+                <span className="relative">D</span>
               </span>
-            </span>
-          </Link>
+
+              <span className="min-w-0">
+                <span className="block truncate font-display text-[0.95rem] font-bold leading-tight tracking-tight">
+                  Daily WhatsApp Challenge
+                </span>
+                <span className="hidden text-[0.6rem] uppercase tracking-[0.22em] text-muted-foreground sm:block">
+                  Status earning network
+                </span>
+              </span>
+            </Link>
+          )}
 
           <nav className="hidden items-center gap-2 sm:flex">
             {session ? (
