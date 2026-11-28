@@ -36,7 +36,7 @@ export const Route = createFileRoute("/admin")({
 const TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaigns", "Withdrawals", "Settings"] as const;
 type Tab = (typeof TABS)[number];
 
-const INACTIVITY_DAYS = 3;
+const INACTIVITY_DAYS = 5;
 
 async function purgeInactiveUsers(): Promise<number> {
   try {
