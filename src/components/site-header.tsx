@@ -22,10 +22,12 @@ export function SiteHeader() {
   const nav = useNavigate();
 
   const logout = () => {
+    const redirectTo = session?.role === "business" ? "/network" : "/";
+
     clearSession();
     setS(null);
     setOpen(false);
-    nav({ to: "/" });
+    nav({ to: redirectTo });
   };
 
   useEffect(() => {
