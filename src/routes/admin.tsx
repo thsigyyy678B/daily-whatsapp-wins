@@ -603,6 +603,31 @@ function TakenList({ taskId, maxTakers }: { taskId: string; maxTakers?: number }
   );
 }
 
+function submissionReview(a: any) {
+  const submittedViews = a.views === null || a.views === undefined || a.views === "" ? Number.NaN : Number(a.views);
+  const requiredViews = a.task?.required_views === null || a.task?.required_views === undefined || a.task?.required_views === ""
+    ? Number.NaN
+    : Number(a.task.required_views);
+  const assignedAt = a.assigned_at ? new Date(a.assigned_at).getTime() : Number.NaN;
+  const submittedAt = a.submitted_at ? new Date(a.submitted_at).getTime() : Number.NaN;
+  const durationMs = submittedAt - assignedAt;
+  const hasValidViews = Number.isFinite(submittedViews) && Number.isFinite(requiredViews);
+  const hasValidTimes = Number.isFinite(assignedAt) && Number.isFinite(submittedAt);
+  const viewsMet = hasValidViews && submittedViews >= requiredViews;
+  const withinWindow = hasValidTimes && durationMs >= 18 * 60 * 60 * 1000 && durationMs <= 24 * 60 * 60 * 1000;
+  const duration = hasValidTimes && durationMs >= 0
+    ? `${Math.floor(durationMs / (60 * 60 * 1000))} hrs ${Math.floor((durationMs % (60 * 60 * 1000)) / (60 * 1000))} min`
+    : "—";
+
+  return { submittedViews, requiredViews, hasValidViews, viewsMet, withinWindow, duration, passed: viewsMet && withinWindow };
+}
+
+function formatSubmissionDate(value: unknown) {
+  if (typeof value !== "string" || !value) return "Not recorded";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Not recorded" : date.toLocaleString();
+}
+
 function SubmissionsTab() {
   const [rows, setRows] = useState<any[]>([]);
   const [previewProof, setPreviewProof] = useState<string | null>(null);
@@ -647,44 +672,89 @@ function SubmissionsTab() {
     <div className="space-y-4">
       <div className="text-sm text-muted-foreground">{rows.length} pending submissions</div>
       <div className="grid gap-4 md:grid-cols-2">
-        {rows.map((a) => (
-          <div key={a.id} className="glass rounded-2xl p-4">
-            <div className="flex gap-4">
-              <button
-                type="button"
-                onClick={() => setPreviewProof(a.proof_image_url)}
-                className="group relative h-24 w-24 flex-shrink-0 overflow-hidden rounded-xl border border-border/50 text-left focus:outline-none focus:ring-2 focus:ring-primary"
-                title="Click to view full screen"
-              >
-                <DriveMedia url={a.proof_image_url} alt="Proof screenshot" className="h-full w-full object-cover transition duration-200 group-hover:scale-105" />
-                <span className="absolute inset-x-0 bottom-0 bg-black/70 py-0.5 text-center text-[10px] font-medium text-white backdrop-blur">
-                  Click to view
-                </span>
-              </button>
-              <div className="flex-1">
-                <div className="font-semibold">{a.task?.name}</div>
-                <div className="text-xs text-primary font-mono">@{a.user_username} · {a.whatsapp_number}</div>
-                <div className="mt-1 text-xs text-muted-foreground">
-                  Views submitted: <b className="text-foreground">{a.views}</b> (req: {a.task?.required_views}) · Payout: ₹{a.task?.payout}
-                </div>
-                {a.assigned_at && (
-                  <div className="mt-0.5 text-[11px] text-muted-foreground">
-                    Taken: {new Date(a.assigned_at).toLocaleString()}
+        {rows.map((a) => {
+          const review = submissionReview(a);
+          const viewDifference = review.submittedViews - review.requiredViews;
+
+          return (
+            <div key={a.id} className="glass rounded-2xl p-4">
+              <div className="flex flex-col gap-4 sm:flex-row">
+                <button
+                  type="button"
+                  onClick={() => setPreviewProof(a.proof_image_url)}
+                  className="group relative h-24 w-24 flex-shrink-0 overflow-hidden rounded-xl border border-border/50 text-left focus:outline-none focus:ring-2 focus:ring-primary"
+                  title="Click to view full screen"
+                >
+                  <DriveMedia url={a.proof_image_url} alt="Proof screenshot" className="h-full w-full object-cover transition duration-200 group-hover:scale-105" />
+                  <span className="absolute inset-x-0 bottom-0 bg-black/70 py-0.5 text-center text-[10px] font-medium text-white backdrop-blur">
+                    Click to view
+                  </span>
+                </button>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="break-words font-semibold">{a.task?.name ?? "Task submission"}</div>
+                      <div className="mt-1 text-xs font-mono text-primary">@{a.user_username} · {a.whatsapp_number}</div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full border border-border bg-secondary/60 px-3 py-1 text-xs font-semibold">₹{a.task?.payout ?? 0} payout</span>
+                      <span className={`rounded-full border px-3 py-1 text-xs font-bold ${
+                        review.passed
+                          ? "border-primary/40 bg-primary/10 text-primary"
+                          : "border-destructive/40 bg-destructive/10 text-destructive-foreground"
+                      }`}>
+                        AUTO CHECK · {review.passed ? "YES" : "NO"}
+                      </span>
+                    </div>
                   </div>
+                  <div className="mt-2 text-xs text-muted-foreground">
+                    {review.viewsMet ? "View target met" : "View target not met"} · {review.withinWindow ? "18–24 hr timing met" : "18–24 hr timing not met"}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-4 grid gap-2 sm:grid-cols-3">
+                <div className="rounded-xl border border-border/70 bg-background/40 p-3">
+                  <div className="text-[10px] font-semibold uppercase text-muted-foreground">Views</div>
+                  <div className="mt-1 font-display text-xl font-bold tabular-nums">
+                    {review.hasValidViews ? `${review.submittedViews.toLocaleString("en-IN")} / ${review.requiredViews.toLocaleString("en-IN")}` : "—"}
+                  </div>
+                  <div className={`mt-1 text-xs ${review.viewsMet ? "text-primary" : "text-destructive-foreground"}`}>
+                    {review.hasValidViews
+                      ? viewDifference >= 0
+                        ? viewDifference === 0 ? "Required views reached" : `${viewDifference.toLocaleString("en-IN")} above required`
+                        : `${Math.abs(viewDifference).toLocaleString("en-IN")} views short`
+                      : "View details unavailable"}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-border/70 bg-background/40 p-3">
+                  <div className="text-[10px] font-semibold uppercase text-muted-foreground">Task timeline</div>
+                  <div className="mt-2 text-xs text-muted-foreground">Taken</div>
+                  <div className="text-xs font-medium">{formatSubmissionDate(a.assigned_at)}</div>
+                  <div className="mt-2 text-xs text-muted-foreground">Screenshot submitted</div>
+                  <div className="text-xs font-medium">{formatSubmissionDate(a.submitted_at)}</div>
+                </div>
+                <div className="rounded-xl border border-border/70 bg-background/40 p-3">
+                  <div className="text-[10px] font-semibold uppercase text-muted-foreground">Time to submit</div>
+                  <div className="mt-1 font-display text-xl font-bold tabular-nums">{review.duration}</div>
+                  <div className={`mt-1 text-xs ${review.withinWindow ? "text-primary" : "text-destructive-foreground"}`}>
+                    {review.withinWindow ? "Within 18–24 hr window" : "Outside 18–24 hr window"}
+                  </div>
+                </div>
+              </div>
+
+              {a.unlock_transaction_id && <div className="mt-3 break-all text-xs text-muted-foreground">Unlock transaction: {a.unlock_transaction_id}</div>}
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button className="btn-premium text-xs" onClick={() => approve(a)}>Approve</button>
+                <button className="rounded-full bg-secondary px-3 py-1 text-xs" onClick={() => reject(a, "target views not reached")}>Reject: Views</button>
+                <button className="rounded-full bg-secondary px-3 py-1 text-xs" onClick={() => reject(a, "contact to know more")}>Reject: Contact</button>
+                {a.task?.type === "paid" && (
+                  <button className="rounded-full bg-secondary px-3 py-1 text-xs" onClick={() => reject(a, "sponsor unlock payment was not received")}>Reject: No unlock payment</button>
                 )}
-                {a.unlock_transaction_id && <div className="text-xs text-muted-foreground">Unlock txn: {a.unlock_transaction_id}</div>}
               </div>
             </div>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button className="btn-premium text-xs" onClick={() => approve(a)}>Approve</button>
-              <button className="rounded-full bg-secondary px-3 py-1 text-xs" onClick={() => reject(a, "target views not reached")}>Reject: Views</button>
-              <button className="rounded-full bg-secondary px-3 py-1 text-xs" onClick={() => reject(a, "contact to know more")}>Reject: Contact</button>
-              {a.task?.type === "paid" && (
-                <button className="rounded-full bg-secondary px-3 py-1 text-xs" onClick={() => reject(a, "sponsor unlock payment was not received")}>Reject: No unlock payment</button>
-              )}
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {previewProof && (
