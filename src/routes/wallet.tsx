@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
 import { SiteHeader } from "@/components/site-header";
 import { supabase } from "@/lib/supabase";
@@ -67,17 +67,72 @@ function WithdrawBtn({ me, onDone }: any) {
   const [open, setOpen] = useState(false);
   const [method, setMethod] = useState<"bank" | "upi" | "coupon">("upi");
   const [d1, setD1] = useState(""); const [d2, setD2] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   async function submit() {
-    if (Number(me.wallet) <= 0) { toast.error("Wallet empty"); return; }
-    const details = method === "bank" ? `Acc: ${d1}, IFSC: ${d2}` : method === "upi" ? d1 : "Coupon (2× benefit)";
-    const { error } = await supabase.from("withdrawals").insert({
-      user_username: me.username, amount: me.wallet, method, details, status: "pending",
-    });
-    if (error) { toast.error(error.message); return; }
-    await supabase.from("app_users").update({ wallet: 0 }).eq("username", me.username);
-    await supabase.from("wallet_history").insert({ user_username: me.username, amount: -Number(me.wallet), type: "withdraw_pending", note: `via ${method}` });
-    toast.success("Withdrawal requested");
-    setOpen(false); onDone();
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+
+    try {
+      const upiId = d1.trim();
+      const accountNumber = d1.trim();
+      const ifsc = d2.trim();
+      if (method === "upi" && !upiId) {
+        toast.error("Enter your UPI ID");
+        return;
+      }
+      if (method === "bank" && (!accountNumber || !ifsc)) {
+        toast.error("Enter your account number and IFSC");
+        return;
+      }
+
+      const { data: pending, error: pendingError } = await supabase
+        .from("withdrawals")
+        .select("id")
+        .eq("user_username", me.username)
+        .eq("status", "pending")
+        .limit(1)
+        .maybeSingle();
+      if (pendingError) {
+        toast.error("Couldn't verify your withdrawal status. Please try again.");
+        return;
+      }
+      if (pending) {
+        toast.error("You already have a pending withdrawal request");
+        return;
+      }
+
+      const { data: balanceRow, error: balanceError } = await supabase
+        .from("app_users")
+        .select("wallet")
+        .eq("username", me.username)
+        .maybeSingle();
+      if (balanceError || !balanceRow) {
+        toast.error("Couldn't check your wallet balance. Please try again.");
+        return;
+      }
+      const balance = Number(balanceRow.wallet ?? 0);
+      if (!Number.isFinite(balance) || balance <= 0) {
+        toast.error("Wallet empty");
+        return;
+      }
+
+      const details = method === "bank"
+        ? `Acc: ${accountNumber}, IFSC: ${ifsc}`
+        : method === "upi" ? upiId : "Coupon (2× benefit)";
+      const { error } = await supabase.from("withdrawals").insert({
+        user_username: me.username, amount: balance, method, details, status: "pending",
+      });
+      if (error) { toast.error(error.message); return; }
+      await supabase.from("app_users").update({ wallet: 0 }).eq("username", me.username);
+      await supabase.from("wallet_history").insert({ user_username: me.username, amount: -balance, type: "withdraw_pending", note: `via ${method}` });
+      toast.success("Withdrawal requested");
+      setOpen(false); onDone();
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
   }
   return (
     <>
@@ -104,7 +159,7 @@ function WithdrawBtn({ me, onDone }: any) {
               <Field label="IFSC"><input className={inputCls} value={d2} onChange={(e) => setD2(e.target.value)} /></Field>
             </>
           )}
-          <button onClick={submit} className="btn-premium mt-5 w-full">Request withdrawal</button>
+          <button onClick={submit} disabled={submitting} className="btn-premium mt-5 w-full disabled:cursor-not-allowed disabled:opacity-60">{submitting ? "Processing…" : "Request withdrawal"}</button>
         </Modal>
       )}
     </>
