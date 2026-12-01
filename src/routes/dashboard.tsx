@@ -42,6 +42,7 @@ type Assign = {
   status: string;
   whatsapp_number: string;
   assigned_at: string;
+  reject_reason?: string | null;
   task?: Task;
 };
 
@@ -277,6 +278,12 @@ function Dashboard() {
                           {a.status}
                         </span>
                       </div>
+                      {a.status === "rejected" && (
+                        <div className="mt-3 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive-foreground">
+                          <span className="font-semibold">Reason for rejection: </span>
+                          {a.reject_reason || "No reason was provided."}
+                        </div>
+                      )}
                     </div>
                   </div>
 
