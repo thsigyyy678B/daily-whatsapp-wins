@@ -15,6 +15,7 @@ import {
   calculateBusinessMonthlyDue,
   calculateEarnerMonthlyDue,
   MAX_BUSINESSES,
+  MAX_TASKS_PER_TYPE,
   MAX_USERS,
   countRows,
 } from "@/lib/limits";
@@ -366,7 +367,7 @@ function TasksTab() {
 
   async function add() {
     const active = rows.filter((r) => r.type === type).length;
-    if (active >= 25) { toast.error(`Max 25 ${type} tasks reached. Delete one first.`); return; }
+    if (active >= MAX_TASKS_PER_TYPE) { toast.error(`Max ${MAX_TASKS_PER_TYPE} ${type} tasks reached. Delete one first.`); return; }
     if (f.commission_sale && (!f.commission_phone.trim() || !f.commission_percent)) {
       toast.error("Please enter both commission amount and contact phone number.");
       return;
@@ -453,7 +454,7 @@ function TasksTab() {
       <div className="glass rounded-3xl p-6">
         <div className="flex gap-2">
           {(["free", "paid"] as const).map((k) => (
-            <button key={k} onClick={() => setType(k)} className={`rounded-full px-4 py-1.5 text-sm ${type === k ? "bg-primary text-primary-foreground" : "bg-secondary"}`}>{k.toUpperCase()}</button>
+            <button key={k} onClick={() => setType(k)} className={`rounded-full px-4 py-1.5 text-sm ${type === k ? "bg-primary text-primary-foreground" : "bg-secondary"}`}>{k.toUpperCase()} ({rows.filter((r) => r.type === k).length}/{MAX_TASKS_PER_TYPE})</button>
           ))}
         </div>
         <div className="mt-4 grid gap-3 sm:grid-cols-2">

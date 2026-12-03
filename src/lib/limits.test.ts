@@ -4,6 +4,7 @@ import {
   calculateBusinessMonthlyDue,
   calculateEarnerMonthlyDue,
   MAX_BUSINESSES,
+  MAX_TASKS_PER_TYPE,
   MAX_USERS,
 } from "@/lib/limits";
 
@@ -14,6 +15,10 @@ describe("business capacity and monthly due", () => {
 
   it("allows up to 250 earner accounts", () => {
     assert.equal(MAX_USERS, 250);
+  });
+
+  it("allows up to 50 free tasks and 50 sponsored tasks", () => {
+    assert.equal(MAX_TASKS_PER_TYPE, 50);
   });
 
   it("calculates ₹50 per currently registered business", () => {
