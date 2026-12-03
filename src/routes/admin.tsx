@@ -164,7 +164,7 @@ function Admin() {
             <div className="mt-1 font-display text-2xl font-bold text-primary">
               ₹{earnerSignupFees === null ? "—" : earnerSignupFees.toLocaleString("en-IN")}
             </div>
-            <div className="mt-0.5 text-[11px] text-muted-foreground">Permanent mandate fee (₹10/signup, never decreases)</div>
+            <div className="mt-0.5 text-[11px] text-muted-foreground">Permanent mandate fee (₹5/signup, never decreases)</div>
           </div>
 
           <div className="rounded-2xl border border-primary/20 bg-background/40 p-4">
