@@ -3,15 +3,17 @@ import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "rec
 import { ClipboardList, Eye, IndianRupee, RefreshCw, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
-import { buildAdminReport, reportWindow, type ReportEvent, type ReportPayout, type ReportSubmission } from "@/lib/admin-report";
+import { buildAdminReport, buildTypeBreakdown, reportWindow, type ReportReview, type ReportTask, type ReportUnlock, type ReportEvent, type ReportPayout, type ReportSubmission } from "@/lib/admin-report";
 import { supabase } from "@/lib/supabase";
 
-type Report = ReturnType<typeof buildAdminReport>;
+type Report = ReturnType<typeof buildAdminReport> & { split: ReturnType<typeof buildTypeBreakdown> };
 
 async function readReportRows<T>(table: string, columns: string, dateColumn: string, start: string, end: string, type?: string): Promise<T[]> {
   const rows: T[] = [];
   for (let offset = 0; ; offset += 1000) {
-    let query = supabase.from(table).select(columns).gte(dateColumn, start).lte(dateColumn, end).order(dateColumn).order("id").range(offset, offset + 999);
+    let query = dateColumn
+      ? supabase.from(table).select(columns).gte(dateColumn, start).lte(dateColumn, end).order(dateColumn).order("id").range(offset, offset + 999)
+      : supabase.from(table).select(columns).order("id").range(offset, offset + 999);
     if (type) query = query.eq("type", type);
     const { data, error } = await query;
     if (error) throw new Error("Unable to load the report. Please try again.");
@@ -38,12 +40,14 @@ export function AdminReport() {
     try {
       const now = new Date();
       const { start, end } = reportWindow(now);
-      const [tasks, submissions, payouts] = await Promise.all([
-        readReportRows<ReportEvent>("tasks", "created_at", "created_at", start.toISOString(), end.toISOString()),
-        readReportRows<ReportSubmission>("task_assignments", "submitted_at,views", "submitted_at", start.toISOString(), end.toISOString()),
+      const [tasks, submissions, payouts, allTasks, unlocks] = await Promise.all([
+        readReportRows<ReportEvent & { type: string | null }>("tasks", "created_at,type", "created_at", start.toISOString(), end.toISOString()),
+        readReportRows<ReportSubmission & ReportReview>("task_assignments", "submitted_at,views,task_id,status", "submitted_at", start.toISOString(), end.toISOString()),
         readReportRows<ReportPayout>("wallet_history", "created_at,amount", "created_at", start.toISOString(), end.toISOString(), "task_payout"),
+        readReportRows<ReportTask>("tasks", "id,type,payout,unlock_amount", "", "", ""),
+        readReportRows<ReportUnlock>("task_assignments", "task_id,assigned_at", "assigned_at", start.toISOString(), end.toISOString()),
       ]);
-      setReport(buildAdminReport(tasks, submissions, payouts, now));
+      setReport({ ...buildAdminReport(tasks, submissions, payouts, now), split: buildTypeBreakdown(allTasks, tasks, submissions, unlocks, now) });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to load the report.");
     } finally { setLoading(false); }
@@ -69,6 +73,18 @@ export function AdminReport() {
           ].map((stat) => <div key={stat.label} className="rounded-lg border border-border bg-card p-5">
             <div className="flex items-center justify-between gap-2 text-sm text-muted-foreground"><span>{stat.label}</span><stat.icon className="h-4 w-4 text-primary" /></div>
             <div className="mt-3 break-words font-display text-3xl font-bold tabular-nums tracking-normal">{stat.value}</div>
+            <p className="mt-2 text-xs text-muted-foreground">{stat.note}</p>
+          </div>)}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {[
+            { label: "Free tasks given", value: number(report.split.freePosted), note: `Sponsored tasks given: ${number(report.split.paidPosted)}` },
+            { label: "Accepted submissions", value: `Free ${number(report.split.freeAccepted)} · Paid ${number(report.split.paidAccepted)}`, note: "Approved proofs" },
+            { label: "Free: total given", value: `₹${number(report.totals.payouts)}`, note: `Gained from ${number(report.split.freeRejected)} free rejections: ₹${number(report.split.freeSaved)}` },
+            { label: "Sponsored payments got", value: `₹${number(report.split.paidRevenue)}`, note: `${number(report.split.paidUnlocks)} sponsored unlocks` },
+          ].map((stat) => <div key={stat.label} className="rounded-lg border border-border bg-card p-5">
+            <div className="text-sm text-muted-foreground">{stat.label}</div>
+            <div className="mt-3 break-words font-display text-2xl font-bold tabular-nums tracking-normal">{stat.value}</div>
             <p className="mt-2 text-xs text-muted-foreground">{stat.note}</p>
           </div>)}
         </div>
