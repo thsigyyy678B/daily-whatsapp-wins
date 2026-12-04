@@ -1,28 +1,40 @@
-import assert from "node:assert/strict";
-import { describe, it } from "node:test";
-import { buildAdminReport, reportWindow } from "./admin-report";
+export type ReportEvent = { created_at: string };
+export type ReportSubmission = { submitted_at: string; views: number | string | null };
+export type ReportPayout = ReportEvent & { amount: number | string | null };
 
-describe("admin last 10 days report", () => {
-  const now = new Date(2026, 11, 4, 12, 0);
-  it("includes today and the preceding nine days only", () => {
-    const { start } = reportWindow(now);
-    assert.equal(start.getTime(), new Date(2026, 10, 25).getTime());
-    const report = buildAdminReport([
-      { created_at: start.toISOString() },
-      { created_at: now.toISOString() },
-      { created_at: new Date(start.getTime() - 1).toISOString() },
-      { created_at: new Date(now.getTime() + 1).toISOString() },
-    ], [], [], now);
-    assert.equal(report.days.length, 10);
-    assert.equal(report.totals.tasks, 2);
+export function reportWindow(now = new Date()) {
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - 9);
+  return { start, end: now };
+}
+
+export function buildAdminReport(tasks: ReportEvent[], submissions: ReportSubmission[], payouts: ReportPayout[], now = new Date()) {
+  const { start, end } = reportWindow(now);
+  const days = Array.from({ length: 10 }, (_, index) => {
+    const date = new Date(start);
+    date.setDate(date.getDate() + index);
+    return { timestamp: date.getTime(), date: date.toLocaleDateString("en-IN", { day: "numeric", month: "short" }), tasks: 0, submissions: 0, views: 0, payoutCount: 0, payouts: 0 };
   });
-  it("sums submitted views and actual task payout entries in the window", () => {
-    const date = now.toISOString();
-    const report = buildAdminReport([], [{ submitted_at: date, views: 93 }, { submitted_at: date, views: "60" }], [{ created_at: date, amount: 5 }, { created_at: date, amount: "10" }], now);
-    assert.equal(report.totals.views, 153);
-    assert.equal(report.totals.submissions, 2);
-    assert.equal(report.totals.payoutCount, 2);
-    assert.equal(report.totals.payouts, 15);
-    assert.equal(report.days[9]?.payouts, 15);
+  const bucket = (value: string) => {
+    const time = new Date(value).getTime();
+    if (!Number.isFinite(time) || time < start.getTime() || time > end.getTime()) return undefined;
+    return [...days].reverse().find((day) => time >= day.timestamp);
+  };
+  const positive = (value: number | string | null) => {
+    const amount = Number(value);
+    return Number.isFinite(amount) && amount > 0 ? amount : 0;
+  };
+  tasks.forEach((task) => { const day = bucket(task.created_at); if (day) day.tasks += 1; });
+  submissions.forEach((submission) => {
+    const day = bucket(submission.submitted_at);
+    if (day) { day.submissions += 1; day.views += positive(submission.views); }
   });
-});
+  payouts.forEach((payout) => {
+    const day = bucket(payout.created_at);
+    if (day) { day.payoutCount += 1; day.payouts += positive(payout.amount); }
+  });
+  const totals = days.reduce((sum, day) => ({ tasks: sum.tasks + day.tasks, submissions: sum.submissions + day.submissions, views: sum.views + day.views, payoutCount: sum.payoutCount + day.payoutCount, payouts: sum.payouts + day.payouts }), { tasks: 0, submissions: 0, views: 0, payoutCount: 0, payouts: 0 });
+  return { days, totals, start, end };
+}
+
