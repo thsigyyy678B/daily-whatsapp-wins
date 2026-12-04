@@ -37,4 +37,31 @@ export function buildAdminReport(tasks: ReportEvent[], submissions: ReportSubmis
   const totals = days.reduce((sum, day) => ({ tasks: sum.tasks + day.tasks, submissions: sum.submissions + day.submissions, views: sum.views + day.views, payoutCount: sum.payoutCount + day.payoutCount, payouts: sum.payouts + day.payouts }), { tasks: 0, submissions: 0, views: 0, payoutCount: 0, payouts: 0 });
   return { days, totals, start, end };
 }
+export type ReportTask = { id: string; type: string | null; payout: number | string | null; unlock_amount: number | string | null };
+export type ReportReview = { task_id: string; status: string; submitted_at: string };
+export type ReportUnlock = { task_id: string; assigned_at: string };
+
+// Free vs sponsored split for the same 10-day window.
+export function buildTypeBreakdown(allTasks: ReportTask[], postedTasks: (ReportEvent & { type: string | null })[], reviews: ReportReview[], unlocks: ReportUnlock[], now = new Date()) {
+  const { start, end } = reportWindow(now);
+  const inWindow = (value: string) => { const t = new Date(value).getTime(); return Number.isFinite(t) && t >= start.getTime() && t <= end.getTime(); };
+  const num = (value: number | string | null) => { const n = Number(value); return Number.isFinite(n) && n > 0 ? n : 0; };
+  const byId = new Map(allTasks.map((t) => [String(t.id), t]));
+  const kind = (type: string | null) => (type === "paid" ? "paid" : "free");
+  const out = { freePosted: 0, paidPosted: 0, freeAccepted: 0, paidAccepted: 0, freeRejected: 0, freeSaved: 0, paidUnlocks: 0, paidRevenue: 0 };
+  postedTasks.forEach((t) => { if (inWindow(t.created_at)) { if (kind(t.type) === "paid") out.paidPosted += 1; else out.freePosted += 1; } });
+  reviews.forEach((r) => {
+    const task = byId.get(String(r.task_id));
+    if (!task || !inWindow(r.submitted_at)) return;
+    const k = kind(task.type);
+    if (r.status === "approved") { if (k === "paid") out.paidAccepted += 1; else out.freeAccepted += 1; }
+    if (r.status === "rejected" && k === "free") { out.freeRejected += 1; out.freeSaved += num(task.payout); }
+  });
+  unlocks.forEach((u) => {
+    const task = byId.get(String(u.task_id));
+    if (!task || kind(task.type) !== "paid" || !inWindow(u.assigned_at)) return;
+    out.paidUnlocks += 1; out.paidRevenue += num(task.unlock_amount);
+  });
+  return out;
+}
 
