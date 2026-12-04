@@ -1,0 +1,103 @@
+import { useCallback, useEffect, useState } from "react";
+import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
+import { ClipboardList, Eye, IndianRupee, RefreshCw, Send } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
+import { buildAdminReport, reportWindow, type ReportEvent, type ReportPayout, type ReportSubmission } from "@/lib/admin-report";
+import { supabase } from "@/lib/supabase";
+
+type Report = ReturnType<typeof buildAdminReport>;
+
+async function readReportRows<T>(table: string, columns: string, dateColumn: string, start: string, end: string, type?: string): Promise<T[]> {
+  const rows: T[] = [];
+  for (let offset = 0; ; offset += 1000) {
+    let query = supabase.from(table).select(columns).gte(dateColumn, start).lte(dateColumn, end).order(dateColumn).order("id").range(offset, offset + 999);
+    if (type) query = query.eq("type", type);
+    const { data, error } = await query;
+    if (error) throw new Error("Unable to load the report. Please try again.");
+    const page = (data ?? []) as unknown as T[];
+    rows.push(...page);
+    if (page.length < 1000) return rows;
+  }
+}
+
+const number = (value: number) => value.toLocaleString("en-IN");
+const chartConfig = {
+  tasks: { label: "Tasks posted", color: "var(--primary)" },
+  views: { label: "Submitted views", color: "var(--gold)" },
+  payouts: { label: "Payout given (₹)", color: "var(--primary)" },
+};
+
+export function AdminReport() {
+  const [report, setReport] = useState<Report | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const now = new Date();
+      const { start, end } = reportWindow(now);
+      const [tasks, submissions, payouts] = await Promise.all([
+        readReportRows<ReportEvent>("tasks", "created_at", "created_at", start.toISOString(), end.toISOString()),
+        readReportRows<ReportSubmission>("task_assignments", "submitted_at,views", "submitted_at", start.toISOString(), end.toISOString()),
+        readReportRows<ReportPayout>("wallet_history", "created_at,amount", "created_at", start.toISOString(), end.toISOString(), "task_payout"),
+      ]);
+      setReport(buildAdminReport(tasks, submissions, payouts, now));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to load the report.");
+    } finally { setLoading(false); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  return (
+    <section className="space-y-6" aria-label="Last 10 days report">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-2xl font-bold tracking-normal">Report <span className="text-sm font-normal text-muted-foreground">· Last 10 days</span></h2>
+          <p className="mt-1 text-xs text-muted-foreground">{report ? `${report.start.toLocaleDateString("en-IN")} – ${report.end.toLocaleDateString("en-IN")} · Updated ${report.end.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}` : "Today and the previous 9 days"}</p>
+        </div>
+        <Button variant="outline" onClick={() => void load()} disabled={loading}><RefreshCw className={loading ? "animate-spin" : ""} />Refresh</Button>
+      </header>
+      {error ? <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive-foreground">{error}</div> : loading ? <div role="status" className="py-16 text-center text-muted-foreground">Loading report…</div> : report && <>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {[
+            { label: "Tasks posted", value: number(report.totals.tasks), icon: ClipboardList, note: "Free + sponsored" },
+            { label: "Views got", value: number(report.totals.views), icon: Eye, note: "Views reported in submitted proofs" },
+            { label: "Payout given", value: `₹${number(report.totals.payouts)}`, icon: IndianRupee, note: `${number(report.totals.payoutCount)} task payouts credited` },
+            { label: "Proofs submitted", value: number(report.totals.submissions), icon: Send, note: "Submissions received" },
+          ].map((stat) => <div key={stat.label} className="rounded-lg border border-border bg-card p-5">
+            <div className="flex items-center justify-between gap-2 text-sm text-muted-foreground"><span>{stat.label}</span><stat.icon className="h-4 w-4 text-primary" /></div>
+            <div className="mt-3 break-words font-display text-3xl font-bold tabular-nums tracking-normal">{stat.value}</div>
+            <p className="mt-2 text-xs text-muted-foreground">{stat.note}</p>
+          </div>)}
+        </div>
+        <div className="grid gap-8 lg:grid-cols-2">
+          <div className="min-w-0 border-t border-border pt-5">
+            <h3 className="mb-4 font-display font-semibold tracking-normal">Tasks posted daily</h3>
+            <ChartContainer config={chartConfig} className="h-64 w-full aspect-auto">
+              <BarChart data={report.days} accessibilityLayer margin={{ left: -20, right: 8 }}><CartesianGrid vertical={false} stroke="var(--border)" /><XAxis dataKey="date" tickLine={false} axisLine={false} minTickGap={16} /><YAxis allowDecimals={false} tickLine={false} axisLine={false} /><ChartTooltip content={<ChartTooltipContent />} /><Bar dataKey="tasks" fill="var(--color-tasks)" radius={[4, 4, 0, 0]} maxBarSize={36} /></BarChart>
+            </ChartContainer>
+          </div>
+          <div className="min-w-0 border-t border-border pt-5">
+            <h3 className="mb-4 font-display font-semibold tracking-normal">Views got daily</h3>
+            <ChartContainer config={chartConfig} className="h-64 w-full aspect-auto">
+              <LineChart data={report.days} accessibilityLayer margin={{ left: -12, right: 8 }}><CartesianGrid vertical={false} stroke="var(--border)" /><XAxis dataKey="date" tickLine={false} axisLine={false} minTickGap={16} /><YAxis allowDecimals={false} tickLine={false} axisLine={false} /><ChartTooltip content={<ChartTooltipContent />} /><Line dataKey="views" type="monotone" stroke="var(--color-views)" strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} /></LineChart>
+            </ChartContainer>
+          </div>
+        </div>
+        <div className="border-t border-border pt-5">
+          <h3 className="mb-4 font-display font-semibold tracking-normal">Payout given daily · ₹</h3>
+          <ChartContainer config={chartConfig} className="h-64 w-full aspect-auto">
+            <BarChart data={report.days} accessibilityLayer margin={{ left: -12, right: 8 }}><CartesianGrid vertical={false} stroke="var(--border)" /><XAxis dataKey="date" tickLine={false} axisLine={false} minTickGap={16} /><YAxis tickLine={false} axisLine={false} /><ChartTooltip content={<ChartTooltipContent />} /><Bar dataKey="payouts" fill="var(--color-payouts)" radius={[4, 4, 0, 0]} maxBarSize={44} /></BarChart>
+          </ChartContainer>
+        </div>
+        <div className="overflow-x-auto border-t border-border pt-5">
+          <h3 className="mb-3 font-display font-semibold tracking-normal">Daily breakdown</h3>
+          <table className="w-full text-left text-sm"><thead className="text-xs text-muted-foreground"><tr>{["Date", "Tasks posted", "Views got", "Proofs", "Payout given"].map((title) => <th key={title} className="whitespace-nowrap px-3 py-3 font-medium">{title}</th>)}</tr></thead><tbody>{report.days.map((day) => <tr key={day.timestamp} className="border-t border-border tabular-nums"><td className="whitespace-nowrap px-3 py-3">{day.date}</td><td className="px-3 py-3">{number(day.tasks)}</td><td className="px-3 py-3 text-gold">{number(day.views)}</td><td className="px-3 py-3">{number(day.submissions)}</td><td className="px-3 py-3 text-primary">₹{number(day.payouts)}</td></tr>)}</tbody></table>
+          {report.totals.tasks === 0 && report.totals.submissions === 0 && report.totals.payoutCount === 0 && <p className="py-4 text-sm text-muted-foreground">No activity recorded in the last 10 days.</p>}
+        </div>
+      </>}
+    </section>
+  );
+}
