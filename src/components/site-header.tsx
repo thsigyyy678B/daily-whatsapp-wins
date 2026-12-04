@@ -1,4 +1,3 @@
-
 import { Link, useRouterState, useNavigate } from "@tanstack/react-router";
 import { getSession, clearSession } from "@/lib/session";
 import { useEffect, useState } from "react";
@@ -46,7 +45,7 @@ export function SiteHeader() {
   }, []);
 
   const dashHref =
-    session?.role === "admin"
+    session?.role === "admin" || session?.role === "subadmin"
       ? "/admin"
       : session?.role === "business"
         ? "/business"
