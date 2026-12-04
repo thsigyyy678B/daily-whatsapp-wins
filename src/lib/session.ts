@@ -1,12 +1,13 @@
-export type Role = "admin" | "business" | "user";
+export type Role = "admin" | "business" | "user" | "subadmin";
 export interface Session {
   role: Role;
   username: string;
+  tab?: string;
+  secret?: string;
 }
 
 const KEY = "dwc_session";
 
-export const SUPER_ADMIN = { username: "shahasad5656", password: "shahasad@challenge" };
 
 export function getSession(): Session | null {
   if (typeof window === "undefined") return null;
