@@ -1,10 +1,10 @@
-
 import { createPortal } from "react-dom";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, useCallback } from "react";
 import { SiteHeader } from "@/components/site-header";
 import { supabase } from "@/lib/supabase";
 import { getSession } from "@/lib/session";
+import { isMissingFn } from "@/lib/secure";
 import { toast } from "sonner";
 import { Field, inputCls } from "./login";
 import { Download, Eye, Wallet, MessageCircle, Wrench } from "lucide-react";
@@ -16,7 +16,11 @@ export const Route = createFileRoute("/dashboard")({
   head: () => ({
     meta: [
       { title: "Dashboard — Daily WhatsApp Challenge" },
-      { name: "description", content: "Your tasks and wallet." }
+      { name: "description", content: "Your tasks and wallet." },
+      { property: "og:title", content: "Dashboard — Daily WhatsApp Challenge" },
+      { property: "og:description", content: "Manage your WhatsApp status tasks, proofs and earnings." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ]
   }),
   component: Dashboard,
@@ -97,6 +101,15 @@ function Dashboard() {
       .order("created_at", { ascending: false });
 
     setTasks((t ?? []) as Task[]);
+
+    // Auto-reject tasks not submitted within 48 hours
+    const cutoff48 = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+    await supabase
+      .from("task_assignments")
+      .update({ status: "rejected", reject_reason: "Task auto rejected — time over. Proof was not submitted within the specified time window." })
+      .eq("user_username", s.username)
+      .eq("status", "assigned")
+      .lt("assigned_at", cutoff48);
 
     // Use task_assignments table
     const { data: a } = await supabase
@@ -201,6 +214,9 @@ function Dashboard() {
               Welcome back
             </div>
             <div className="text-xl font-bold">{me?.name || me?.username}</div>
+            {(me as any)?.is_premium && (
+              <div className="mt-1 inline-block rounded-full border border-primary/50 bg-primary/15 px-3 py-0.5 text-[0.7rem] font-bold uppercase tracking-widest text-primary">★ Premium user</div>
+            )}
             <div className="text-xs text-muted-foreground">
               User ID: <span className="font-mono text-primary">{me?.username}</span>
             </div>
@@ -353,6 +369,7 @@ function Dashboard() {
                 myAssigns={mine}
                 freeLimitReached={freeLimitReached}
                 upi={upi}
+                wallet={Number(me?.wallet ?? 0)}
                 takenCount={takers[t.id] || 0}
                 maintenanceMode={maintenanceMode}
                 onDone={load}
@@ -386,6 +403,7 @@ function Dashboard() {
                 myAssigns={mine}
                 freeLimitReached={freeLimitReached}
                 upi={upi}
+                wallet={Number(me?.wallet ?? 0)}
                 takenCount={takers[t.id] || 0}
                 maintenanceMode={maintenanceMode}
                 onDone={load}
@@ -549,6 +567,7 @@ function TaskCard({
   myAssigns,
   freeLimitReached,
   upi,
+  wallet,
   takenCount,
   maintenanceMode,
   onDone,
@@ -557,13 +576,13 @@ function TaskCard({
   myAssigns: Assign[];
   freeLimitReached: boolean;
   upi: string;
+  wallet: number;
   takenCount: number;
   maintenanceMode: boolean;
   onDone: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [phone, setPhone] = useState("");
-  const [txId, setTxId] = useState("");
   const [loading, setLoading] = useState(false);
 
   const assign = myAssigns.find((a) => a.task_id === task.id);
@@ -582,8 +601,9 @@ function TaskCard({
       return;
     }
 
-    if (task.type === "paid" && !txId.trim()) {
-      toast.error("Enter payment transaction ID");
+    const unlockFee = Number(task.unlock_amount) || 0;
+    if (task.type === "paid" && wallet < unlockFee) {
+      toast.error("There is no amount in your wallet. Top up your wallet to continue.");
       return;
     }
 
@@ -620,17 +640,19 @@ function TaskCard({
         return;
       }
 
-      // Insert into existing task_assignments table.
-      const { error } = await supabase.from("task_assignments").insert({
-        user_username: s.username,
-        task_id: task.id,
-        whatsapp_number: phone.trim(),
-        unlock_transaction_id: task.type === "paid" ? txId.trim() : null,
-        status: "assigned",
-      });
+      // Sponsored tasks: the database deducts the unlock fee from the wallet and assigns in one step.
+      const { error } = task.type === "paid"
+        ? await supabase.rpc("dwc_unlock_task" as any, { p_username: s.username, p_task_id: String(task.id), p_phone: phone.trim() } as any)
+        : await supabase.from("task_assignments").insert({
+            user_username: s.username,
+            task_id: task.id,
+            whatsapp_number: phone.trim(),
+            unlock_transaction_id: null,
+            status: "assigned",
+          });
 
       if (error) {
-        toast.error(error.message);
+        toast.error(isMissingFn(error) ? "Sponsored tasks are being set up. Please try again later." : error.message);
       } else {
         toast.success("Task assigned! Post to WhatsApp status now.");
         setOpen(false);
@@ -640,12 +662,6 @@ function TaskCard({
       setLoading(false);
     }
   }
-
-  const qrUrl = upi
-    ? `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(
-        `upi://pay?pa=${upi}&pn=DailyChallenge&am=${task.unlock_amount}&cu=INR`
-      )}`
-    : "";
 
   return (
     <>
@@ -785,40 +801,27 @@ function TaskCard({
             {task.type === "paid" && (
               <div className="space-y-3 rounded-2xl border border-amber-400/30 bg-amber-400/5 p-4">
                 <div className="text-xs font-semibold text-amber-400">
-                  Sponsor Unlock: Pay ₹{task.unlock_amount}
+                  Sponsor Unlock: ₹{task.unlock_amount} from wallet
                 </div>
 
-                {qrUrl ? (
-                  <div className="flex flex-col items-center">
-                    <img
-                      src={qrUrl}
-                      alt="UPI QR"
-                      className="h-44 w-44 rounded-xl border border-border bg-white p-2"
-                    />
-                    <div className="mt-2 text-xs text-muted-foreground">
-                      UPI ID: <span className="font-mono text-foreground">{upi}</span>
-                    </div>
+                {wallet >= (Number(task.unlock_amount) || 0) ? (
+                  <div className="text-sm">
+                    ₹{task.unlock_amount} (unlock amount) will be deducted from your wallet.
+                    <div className="mt-1 text-xs text-muted-foreground">Wallet balance: ₹{wallet}</div>
                   </div>
                 ) : (
-                  <div className="text-xs text-amber-400">
-                    Admin has not configured UPI yet.
+                  <div className="space-y-2 text-sm">
+                    <div className="text-rose-400">There is no amount in your wallet. Top up your wallet to continue.</div>
+                    <div className="text-xs text-muted-foreground">Wallet balance: ₹{wallet}</div>
+                    <Link to="/wallet" className="btn-ghost-emerald w-full text-xs">Top up wallet</Link>
                   </div>
                 )}
-
-                <Field label="Transaction ID / UTR after payment">
-                  <input
-                    className={inputCls}
-                    placeholder="Enter UPI transaction ID"
-                    value={txId}
-                    onChange={(e) => setTxId(e.target.value)}
-                  />
-                </Field>
               </div>
             )}
 
             <button
               onClick={take}
-              disabled={loading || maintenanceMode}
+              disabled={loading || maintenanceMode || (task.type === "paid" && wallet < (Number(task.unlock_amount) || 0))}
               className="btn-premium w-full"
             >
               {maintenanceMode
@@ -970,4 +973,5 @@ function Modal({
     document.body
   );
 }
+
 
