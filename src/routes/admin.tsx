@@ -3,9 +3,11 @@ import { createPortal } from "react-dom";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
+import { AdminReport } from "@/components/admin-report";
 import { supabase } from "@/lib/supabase";
 import { DriveMedia } from "@/components/drive-media";
 import { getSession } from "@/lib/session";
+import { isMissingFn, staffCreds } from "@/lib/secure";
 import { toast } from "sonner";
 import { Field, inputCls } from "./login";
 import { getCommissionSalePackageName, isCommissionSalePackage } from "@/lib/commission-sale";
@@ -13,7 +15,6 @@ import { Plus, Trash2 } from "lucide-react";
 import {
   BUSINESS_COUNT_CHANGED_EVENT,
   calculateBusinessMonthlyDue,
-  calculateEarnerMonthlyDue,
   MAX_BUSINESSES,
   MAX_TASKS_PER_TYPE,
   MAX_USERS,
@@ -34,7 +35,9 @@ export const Route = createFileRoute("/admin")({
   component: Admin,
 });
 
-const TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaigns", "Withdrawals", "Settings"] as const;
+const TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaigns", "Withdrawals", "Wallet Approvals", "Report", "Sub Admin", "Settings"] as const;
+const SUB_ADMIN_TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaigns", "Withdrawals", "Wallet Approvals"] as const;
+const MAX_SUB_ADMINS = 5;
 type Tab = (typeof TABS)[number];
 
 const INACTIVITY_DAYS = 5;
@@ -43,9 +46,21 @@ async function purgeInactiveUsers(): Promise<number> {
   try {
     const cutoff = new Date(Date.now() - INACTIVITY_DAYS * 24 * 60 * 60 * 1000).toISOString();
 
+    await supabase
+      .from("task_assignments")
+      .update({ status: "rejected", reject_reason: "Task auto rejected — time over. Proof was not submitted within the specified time window." })
+      .eq("status", "assigned")
+      .lt("assigned_at", new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString());
+
+    await supabase
+      .from("task_assignments")
+      .delete()
+      .in("status", ["approved", "rejected"])
+      .lt("assigned_at", new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString());
+
     const { data: users, error: userErr } = await supabase
       .from("app_users")
-      .select("username, created_at");
+      .select("*");
     if (userErr || !users || users.length === 0) return 0;
 
     const { data: assigns, error: assignErr } = await supabase
@@ -62,7 +77,8 @@ async function purgeInactiveUsers(): Promise<number> {
     }
 
     const toDelete: string[] = [];
-    for (const u of users) {
+    for (const u of users as any[]) {
+      if (u.is_premium === true) continue;
       const lastTaken = lastTakenByUser.get(u.username);
       if (lastTaken) {
         if (new Date(lastTaken) < new Date(cutoff)) toDelete.push(u.username);
@@ -91,46 +107,75 @@ function Admin() {
   const [userCount, setUserCount] = useState<number | null>(null);
   const [businessCount, setBusinessCount] = useState<number | null>(null);
   const [earnerSignupFees, setEarnerSignupFees] = useState<number | null>(null);
-  const [earnerMonthlyDue, setEarnerMonthlyDue] = useState<number | null>(null);
+  const [businessMonthlyDue, setBusinessMonthlyDue] = useState<number | null>(null);
+  const [subTab, setSubTab] = useState<Tab | null>(null);
+  const [ready, setReady] = useState(false);
 
   const refreshCounts = useCallback(async () => {
-    const [u, b] = await Promise.all([
+    const [u, bizRes, campRes, feeRes] = await Promise.all([
       countRows("app_users"),
-      countRows("businesses"),
+      supabase.from("businesses").select("username"),
+      supabase.from("campaigns").select("business_username,amount").limit(10000),
+      supabase.from("earner_signup_fee_totals").select("total_amount").eq("id", true).maybeSingle(),
     ]);
     setUserCount(u);
-    setBusinessCount(b);
-
-    const [feeRes, usersWithTasksRes] = await Promise.all([
-      supabase.from("earner_signup_fee_totals").select("total_amount").eq("id", true).maybeSingle(),
-      supabase.from("app_users").select("tasks_done"),
-    ]);
+    if (bizRes.error || !bizRes.data) {
+      setBusinessCount(null);
+      setBusinessMonthlyDue(null);
+    } else {
+      const names = bizRes.data.map((r: any) => String(r.username));
+      setBusinessCount(names.length);
+      setBusinessMonthlyDue(campRes.error ? null : calculateBusinessMonthlyDue(names, campRes.data ?? []));
+    }
 
     if (!feeRes.error && feeRes.data?.total_amount !== undefined) {
       setEarnerSignupFees(Number(feeRes.data.total_amount) || 0);
     } else {
       setEarnerSignupFees(null);
     }
-
-    if (!usersWithTasksRes.error && usersWithTasksRes.data) {
-      const due = calculateEarnerMonthlyDue(usersWithTasksRes.data.map((row) => Number(row.tasks_done) || 0));
-      setEarnerMonthlyDue(due);
-    } else {
-      setEarnerMonthlyDue(null);
-    }
   }, []);
 
   useEffect(() => {
     const s = getSession();
+    if (s?.role === "subadmin" && s.tab && (SUB_ADMIN_TABS as readonly string[]).includes(s.tab)) {
+      setSubTab(s.tab as Tab);
+      setTab(s.tab as Tab);
+      setReady(true);
+      return;
+    }
     if (!s || s.role !== "admin") {
       nav({ to: "/login" });
       return;
     }
+    setReady(true);
     purgeInactiveUsers().then(() => refreshCounts());
     const onBizChange = () => refreshCounts();
     window.addEventListener(BUSINESS_COUNT_CHANGED_EVENT, onBizChange);
     return () => window.removeEventListener(BUSINESS_COUNT_CHANGED_EVENT, onBizChange);
   }, [nav, refreshCounts]);
+
+  if (!ready) return <div className="min-h-screen"><SiteHeader /></div>;
+
+  if (subTab) {
+    return (
+      <div className="min-h-screen">
+        <SiteHeader />
+        <main className="container mx-auto px-4 py-8">
+          <h1 className="font-display text-3xl font-bold">Sub Admin · {subTab}</h1>
+          <p className="text-sm text-muted-foreground">You have access to the {subTab} tab only.</p>
+          <div className="mt-6">
+            {subTab === "Users" && <UsersTab onUsersChanged={() => {}} />}
+            {subTab === "Tasks" && <TasksTab />}
+            {subTab === "Submissions" && <SubmissionsTab />}
+            {subTab === "Businesses" && <BusinessesTab onBusinessChanged={() => {}} />}
+            {subTab === "Campaigns" && <CampaignsTab />}
+            {subTab === "Withdrawals" && <WithdrawalsTab />}
+            {subTab === "Wallet Approvals" && <WalletApprovalsTab />}
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen">
@@ -158,7 +203,7 @@ function Admin() {
           </div>
         </div>
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <div className="rounded-2xl border border-primary/20 bg-background/40 p-4">
             <div className="text-[11px] uppercase tracking-wider text-muted-foreground">Signup fee (accumulated)</div>
             <div className="mt-1 font-display text-2xl font-bold text-primary">
@@ -168,19 +213,11 @@ function Admin() {
           </div>
 
           <div className="rounded-2xl border border-primary/20 bg-background/40 p-4">
-            <div className="text-[11px] uppercase tracking-wider text-muted-foreground">Month end due · Earners</div>
-            <div className="mt-1 font-display text-2xl font-bold text-primary">
-              ₹{earnerMonthlyDue === null ? "—" : earnerMonthlyDue.toLocaleString("en-IN")}
-            </div>
-            <div className="mt-0.5 text-[11px] text-muted-foreground">Live tiered sum: ≤2: ₹25, 3-4: ₹35, 5-10: ₹45, &gt;10: ₹50</div>
-          </div>
-
-          <div className="rounded-2xl border border-primary/20 bg-background/40 p-4">
             <div className="text-[11px] uppercase tracking-wider text-muted-foreground">Month end due · Businesses</div>
             <div className="mt-1 font-display text-2xl font-bold text-primary">
-              ₹{businessCount === null ? "—" : calculateBusinessMonthlyDue(businessCount).toLocaleString("en-IN")}
+              ₹{businessMonthlyDue === null ? "—" : businessMonthlyDue.toLocaleString("en-IN")}
             </div>
-            <div className="mt-0.5 text-[11px] text-muted-foreground">Live calculation: ₹50 per currently registered business</div>
+            <div className="mt-0.5 text-[11px] text-muted-foreground">No package: ₹50 · Per package: &lt;₹500 ₹75 · ₹500–1,999 ₹100 · ₹2,000–9,999 ₹199 · ₹10,000–17,999 ₹499 · ₹18,000–30,000 ₹750 · &gt;₹30,000 ₹1,499</div>
           </div>
         </div>
 
@@ -205,6 +242,9 @@ function Admin() {
           {tab === "Businesses" && <BusinessesTab onBusinessChanged={refreshCounts} />}
           {tab === "Campaigns" && <CampaignsTab />}
           {tab === "Withdrawals" && <WithdrawalsTab />}
+          {tab === "Wallet Approvals" && <WalletApprovalsTab />}
+          {tab === "Report" && <AdminReport />}
+          {tab === "Sub Admin" && <SubAdminTab />}
           {tab === "Settings" && <SettingsTab />}
         </div>
       </main>
@@ -219,6 +259,20 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
 
   const load = () => supabase.from("app_users").select("*").order("created_at", { ascending: false }).then(({ data }) => setRows(data ?? []));
   useEffect(() => { load(); }, []);
+
+  async function togglePremium(u: any) {
+    const { error } = await supabase.from("app_users").update({ is_premium: !u.is_premium }).eq("username", u.username);
+    if (error) { toast.error(error.message); return; }
+    toast.success(!u.is_premium ? `@${u.username} is now Premium` : `Premium removed for @${u.username}`);
+    load();
+  }
+
+  async function setTag(u: any, tag: string) {
+    const { error } = await supabase.from("app_users").update({ admin_tag: tag || null }).eq("username", u.username);
+    if (error) { toast.error(error.message); return; }
+    toast.success(`Tag updated for @${u.username}`);
+    load();
+  }
 
   async function del(u: any) {
     if (deleting) return;
@@ -251,6 +305,8 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
               <th className="p-3">Joined</th>
               <th className="p-3">Wallet</th>
               <th className="p-3">Tasks</th>
+              <th className="p-3">Premium user option</th>
+              <th className="p-3">Admin tag</th>
               <th className="p-3">Action</th>
             </tr>
           </thead>
@@ -263,6 +319,18 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
                 <td className="p-3 text-xs text-muted-foreground">{new Date(u.created_at).toLocaleString()}</td>
                 <td className="p-3 font-semibold">₹{u.wallet}</td>
                 <td className="p-3">{u.tasks_done}</td>
+                <td className="p-3">
+                  <button onClick={() => togglePremium(u)} className={`rounded-full border px-3 py-1 text-xs font-semibold ${u.is_premium ? "border-primary bg-primary/15 text-primary" : "border-border text-muted-foreground"}`}>
+                    {u.is_premium ? "Premium: ON" : "Premium: OFF"}
+                  </button>
+                </td>
+                <td className="p-3">
+                  <select value={u.admin_tag ?? ""} onChange={(e) => setTag(u, e.target.value)} className="rounded-lg border border-border bg-secondary/40 px-2 py-1 text-xs">
+                    <option value="">No tag</option>
+                    <option value="most_fail">Most time fail</option>
+                    <option value="most_success">Most time success</option>
+                  </select>
+                </td>
                 <td className="p-3 flex items-center gap-2">
                   <AddMoneyModal user={u} onDone={load} />
                   <button
@@ -315,6 +383,23 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
   );
 }
 
+// Wallet credits go through the secure database function; before its SQL is run, the old direct write is used.
+async function creditWallet(target: string, amount: number, type: string, note: string, countTask: boolean): Promise<string | null> {
+  const { error } = await supabase.rpc("dwc_staff_credit" as any, {
+    ...staffCreds(), p_target: target, p_amount: amount, p_type: type, p_note: note, p_count_task: countTask,
+  } as any);
+  if (!error) return null;
+  if (!isMissingFn(error)) return error.message;
+  const { data: u } = await supabase.from("app_users").select("wallet,tasks_done").eq("username", target).maybeSingle();
+  if (!u) return "User not found";
+  const patch: any = { wallet: Number(u.wallet) + amount };
+  if (countTask) patch.tasks_done = Number(u.tasks_done) + 1;
+  const { error: e2 } = await supabase.from("app_users").update(patch).eq("username", target);
+  if (e2) return e2.message;
+  await supabase.from("wallet_history").insert({ user_username: target, amount, type, note });
+  return null;
+}
+
 function AddMoneyModal({ user, onDone }: { user: any; onDone: () => void }) {
   const [open, setOpen] = useState(false);
   const [amt, setAmt] = useState("");
@@ -324,9 +409,8 @@ function AddMoneyModal({ user, onDone }: { user: any; onDone: () => void }) {
     const n = Number(amt);
     if (!n || n <= 0) { toast.error("Enter a valid amount"); return; }
     if (!reason.trim()) { toast.error("Reason is required"); return; }
-    const { error: err1 } = await supabase.from("app_users").update({ wallet: Number(user.wallet) + n }).eq("username", user.username);
-    if (err1) { toast.error(err1.message); return; }
-    await supabase.from("wallet_history").insert({ user_username: user.username, amount: n, type: "bonus", note: reason.slice(0, 50) });
+    const err1 = await creditWallet(user.username, n, "bonus", reason.slice(0, 50), false);
+    if (err1) { toast.error(err1); return; }
     toast.success(`Added ₹${n}`);
     setOpen(false);
     onDone();
@@ -629,9 +713,65 @@ function formatSubmissionDate(value: unknown) {
   return Number.isNaN(date.getTime()) ? "Not recorded" : date.toLocaleString();
 }
 
+function csvCell(v: unknown) {
+  const t = v === null || v === undefined ? "" : String(v);
+  return `"${t.replace(/"/g, '""')}"`;
+}
+
+function ArchiveBar() {
+  const [list, setList] = useState<any[]>([]);
+
+  const load = async () => {
+    const cutoff = new Date(Date.now() - 30 * 86400000).toISOString();
+    const { data } = await supabase
+      .from("task_assignments")
+      .select("*, task:tasks(*)")
+      .in("status", ["approved", "rejected"])
+      .gte("assigned_at", cutoff)
+      .order("assigned_at", { ascending: true });
+    setList(data ?? []);
+  };
+  useEffect(() => { load(); }, []);
+
+  function download() {
+    if (!list.length) return toast.error("No records to download");
+    const head = ["DWC ID", "Task", "Status", "Reject reason", "Required views", "Submitted views", "Payout", "Taken at", "Submitted at", "Proof screenshot link"];
+    const lines = list.map((a) => [
+      a.user_username, a.task?.name, a.status, a.reject_reason,
+      a.task?.required_views, a.views, a.task?.payout,
+      a.assigned_at ? new Date(a.assigned_at).toLocaleString() : "",
+      a.submitted_at ? new Date(a.submitted_at).toLocaleString() : "",
+      a.proof_image_url,
+    ].map(csvCell).join(","));
+    const csv = "\uFEFF" + [head.map(csvCell).join(","), ...lines].join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `task-archive-last-30-days-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+
+  return (
+    <div className="glass flex flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <div className="font-display text-sm font-bold">Archive & Cleanup</div>
+        <div className="text-xs text-muted-foreground">{list.length} completed records from the last 30 days · older records are deleted automatically</div>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button onClick={download} className="rounded-lg bg-primary px-3 py-1.5 text-sm font-semibold text-primary-foreground">Download CSV Archive</button>
+      </div>
+    </div>
+  );
+}
+
 function SubmissionsTab() {
   const [rows, setRows] = useState<any[]>([]);
   const [previewProof, setPreviewProof] = useState<string | null>(null);
+  const [tags, setTags] = useState<Record<string, string>>({});
 
   const load = async () => {
     const { data } = await supabase
@@ -640,37 +780,39 @@ function SubmissionsTab() {
       .eq("status", "submitted")
       .order("submitted_at", { ascending: false });
     setRows(data ?? []);
+    const names = Array.from(new Set((data ?? []).map((a: any) => a.user_username)));
+    if (names.length) {
+      const { data: us } = await supabase.from("app_users").select("username,admin_tag").in("username", names);
+      const m: Record<string, string> = {};
+      (us ?? []).forEach((u: any) => { if (u.admin_tag) m[u.username] = u.admin_tag; });
+      setTags(m);
+    }
   };
   useEffect(() => { load(); }, []);
 
   async function approve(a: any) {
     const payout = a.task?.payout ?? 0;
-    const { data: u } = await supabase.from("app_users").select("wallet,tasks_done").eq("username", a.user_username).single();
-    if (u) {
-      await supabase.from("app_users").update({
-        wallet: Number(u.wallet) + payout,
-        tasks_done: Number(u.tasks_done) + 1,
-      }).eq("username", a.user_username);
-      await supabase.from("wallet_history").insert({
-        user_username: a.user_username,
-        amount: payout,
-        type: "task_payout",
-        note: `Completed: ${a.task?.name ?? "task"}`,
-      });
-    }
-    await supabase.from("task_assignments").update({ status: "approved" }).eq("id", a.id);
+    // Claim the submission first: only one approval can switch it from "submitted".
+    const { data: claimed, error: claimError } = await supabase.from("task_assignments")
+      .update({ status: "approved" }).eq("id", a.id).eq("status", "submitted").select("id");
+    if (claimError) { toast.error(claimError.message); return; }
+    if (!claimed || claimed.length === 0) { toast.error("Already reviewed"); load(); return; }
+    const creditErr = await creditWallet(a.user_username, payout, "task_payout", `Completed: ${a.task?.name ?? "task"}`, true);
+    if (creditErr) { toast.error(`Approved, but credit failed: ${creditErr}`); load(); return; }
     toast.success("Approved and credited");
     load();
   }
 
   async function reject(a: any, reason: string) {
-    await supabase.from("task_assignments").update({ status: "rejected", reject_reason: reason }).eq("id", a.id);
+    const { data: done } = await supabase.from("task_assignments").update({ status: "rejected", reject_reason: reason }).eq("id", a.id).eq("status", "submitted").select("id");
+    if (!done || done.length === 0) { toast.error("Already reviewed"); load(); return; }
     toast.success("Rejected");
     load();
   }
 
   return (
     <div className="space-y-4">
+      <ArchiveBar />
       <div className="text-sm text-muted-foreground">{rows.length} pending submissions</div>
       <div className="grid gap-4 md:grid-cols-2">
         {rows.map((a) => {
@@ -696,6 +838,11 @@ function SubmissionsTab() {
                     <div className="min-w-0">
                       <div className="break-words font-semibold">{a.task?.name ?? "Task submission"}</div>
                       <div className="mt-1 text-xs font-mono text-primary">@{a.user_username} · {a.whatsapp_number}</div>
+                      {tags[a.user_username] && (
+                        <span className={`mt-1 inline-block rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${tags[a.user_username] === "most_success" ? "border-primary/40 bg-primary/10 text-primary" : "border-destructive/40 bg-destructive/10 text-destructive"}`}>
+                          {tags[a.user_username] === "most_success" ? "★ Most time success" : "⚠ Most time fail"}
+                        </span>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="rounded-full border border-border bg-secondary/60 px-3 py-1 text-xs font-semibold">₹{a.task?.payout ?? 0} payout</span>
@@ -1012,6 +1159,69 @@ function WithdrawalsTab() {
   );
 }
 
+function WalletApprovalsTab() {
+  const [rows, setRows] = useState<any[]>([]);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const load = () => supabase.from("wallet_topups").select("*").order("created_at", { ascending: false }).then(({ data }) => setRows(data ?? []));
+  useEffect(() => { load(); }, []);
+
+  async function decide(t: any, approve: boolean) {
+    if (busyId) return;
+    setBusyId(t.id);
+    try {
+      const { data: upd, error } = await supabase.from("wallet_topups")
+        .update({ status: approve ? "approved" : "rejected", reviewed_at: new Date().toISOString() })
+        .eq("id", t.id).eq("status", "pending").select("id");
+      if (error) { toast.error(error.message); return; }
+      if (!upd || upd.length === 0) { toast.error("Already reviewed"); load(); return; }
+      const amount = Number(t.amount);
+      if (approve) {
+        const creditErr = await creditWallet(t.user_username, amount, "topup_approved", `Top-up approved · ₹${amount} · Txn ${t.transaction_id}`, false);
+        if (creditErr) { toast.error(`Approved, but credit failed: ${creditErr}`); load(); return; }
+        toast.success("Approved and credited");
+        load();
+        return;
+      }
+      await supabase.from("wallet_history").insert({
+        user_username: t.user_username,
+        amount: approve ? amount : 0,
+        type: approve ? "topup_approved" : "topup_rejected",
+        note: `${approve ? "Top-up approved" : "Top-up rejected"} · ₹${amount} · Txn ${t.transaction_id}`,
+      });
+      toast.success(approve ? "Approved and credited" : "Rejected");
+      load();
+    } finally { setBusyId(null); }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="text-sm text-muted-foreground">{rows.length} top-up requests</div>
+      <div className="grid gap-3 md:grid-cols-2">
+        {rows.map((t) => (
+          <div key={t.id} className="glass rounded-2xl p-4">
+            <div className="flex justify-between">
+              <div>
+                <div className="font-display text-xl font-bold">₹{t.amount}</div>
+                <div className="text-xs font-mono text-primary">@{t.user_username}</div>
+                <div className="text-xs text-muted-foreground">Name: <b className="text-foreground">{t.user_name || "—"}</b></div>
+              </div>
+              <span className={`text-xs uppercase font-semibold ${t.status === "approved" ? "text-primary" : t.status === "rejected" ? "text-destructive" : "text-amber-400"}`}>{t.status}</span>
+            </div>
+            <div className="mt-2 text-xs text-muted-foreground">Transaction ID: <b className="font-mono text-foreground">{t.transaction_id}</b></div>
+            <div className="mt-1 text-[11px] text-muted-foreground">{new Date(t.created_at).toLocaleString()}</div>
+            {t.status === "pending" && (
+              <div className="mt-3 flex gap-2">
+                <button disabled={busyId === t.id} className="btn-premium text-xs disabled:opacity-60" onClick={() => decide(t, true)}>Approve</button>
+                <button disabled={busyId === t.id} className="btn-ghost-emerald text-xs disabled:opacity-60" onClick={() => decide(t, false)}>Reject</button>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 type Pkg = { name?: string; amount?: number; views?: number; duration?: string; short?: string; long_url?: string; commission_sale_eligible?: boolean };
 
 function emptyPkg(): Pkg {
@@ -1199,3 +1409,75 @@ function ModalAdmin({ children, onClose }: { children: React.ReactNode; onClose:
     document.body,
   );
 }
+
+function SubAdminTab() {
+  const [list, setList] = useState<{ id: string; username: string; allowed_tab: string }[]>([]);
+  const [username, setU] = useState("");
+  const [password, setP] = useState("");
+  const [allowedTab, setT] = useState<string>(SUB_ADMIN_TABS[0]);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const { data, error } = await supabase.from("sub_admins").select("id,username,allowed_tab").order("created_at");
+    if (error) toast.error(error.message);
+    else setList((data ?? []) as any);
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  async function add(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    const u = username.trim();
+    if (!u || !password) return toast.error("Enter username and password");
+    if (list.length >= MAX_SUB_ADMINS) return toast.error(`Max ${MAX_SUB_ADMINS} sub admins reached. Delete one first.`);
+    setBusy(true);
+    try {
+      const [a, b, c] = await Promise.all([
+        supabase.from("sub_admins").select("id").eq("username", u).maybeSingle(),
+        supabase.from("app_users").select("username").eq("username", u).maybeSingle(),
+        supabase.from("businesses").select("username").eq("username", u).maybeSingle(),
+      ]);
+      if (a.data || b.data || c.data) return toast.error("This username is already taken");
+      const { error } = await supabase.from("sub_admins").insert({ username: u, password, allowed_tab: allowedTab });
+      if (error) return toast.error(error.message);
+      toast.success("Sub admin added");
+      setU(""); setP("");
+      load();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(id: string) {
+    if (!confirm("Delete this sub admin?")) return;
+    const { error } = await supabase.from("sub_admins").delete().eq("id", id);
+    if (error) toast.error(error.message);
+    else { toast.success("Sub admin deleted"); load(); }
+  }
+
+  return (
+    <div className="space-y-6">
+      <form onSubmit={add} className="grid gap-3 rounded-2xl border border-border bg-background/40 p-4 sm:grid-cols-4">
+        <input value={username} onChange={(e) => setU(e.target.value)} placeholder="Username" className="rounded-xl border border-border bg-background px-3 py-2 text-sm" />
+        <input value={password} onChange={(e) => setP(e.target.value)} placeholder="Password" className="rounded-xl border border-border bg-background px-3 py-2 text-sm" />
+        <select value={allowedTab} onChange={(e) => setT(e.target.value)} className="rounded-xl border border-border bg-background px-3 py-2 text-sm">
+          {SUB_ADMIN_TABS.map((t) => <option key={t} value={t}>{t}</option>)}
+        </select>
+        <button disabled={busy || list.length >= MAX_SUB_ADMINS} className="btn-premium">Add sub admin ({list.length}/{MAX_SUB_ADMINS})</button>
+      </form>
+      <div className="space-y-2">
+        {list.length === 0 && <p className="text-sm text-muted-foreground">No sub admins yet.</p>}
+        {list.map((s) => (
+          <div key={s.id} className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background/40 p-3">
+            <div className="min-w-0">
+              <div className="truncate font-semibold">@{s.username}</div>
+              <div className="text-xs text-muted-foreground">Access: {s.allowed_tab}</div>
+            </div>
+            <button onClick={() => remove(s.id)} className="btn-soft shrink-0 text-red-400">Delete</button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
