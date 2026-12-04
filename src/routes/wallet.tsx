@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { SiteHeader } from "@/components/site-header";
 import { supabase } from "@/lib/supabase";
 import { getSession } from "@/lib/session";
+import { isMissingFn } from "@/lib/secure";
 import { toast } from "sonner";
 import { Field, inputCls } from "./login";
 import { Gift, Share2, Wallet } from "lucide-react";
@@ -26,17 +27,22 @@ function WalletPage() {
   const nav = useNavigate();
   const [me, setMe] = useState<any>(null);
   const [refPct, setRefPct] = useState(10);
+  const [earned, setEarned] = useState(0);
+  const [upi, setUpi] = useState("");
 
   const load = useCallback(async () => {
     const s = getSession();
     if (!s || s.role !== "user") { nav({ to: "/login" }); return; }
-    const [{ data: u }, { data: settings }] = await Promise.all([
+    const [{ data: u }, { data: settings }, { data: hist }] = await Promise.all([
       supabase.from("app_users").select("*").eq("username", s.username).maybeSingle(),
-      supabase.from("settings").select("key,value").in("key", ["referral_percent"]),
+      supabase.from("settings").select("key,value").in("key", ["referral_percent", "upi_id"]),
+      supabase.from("wallet_history").select("amount").eq("user_username", s.username),
     ]);
     setMe(u);
+    setEarned((hist ?? []).reduce((t: number, r: any) => t + (Number(r.amount) > 0 ? Number(r.amount) : 0), 0));
     settings?.forEach((r) => {
       if (r.key === "referral_percent") setRefPct(Number(r.value));
+      if (r.key === "upi_id") setUpi(String(r.value ?? ""));
     });
   }, [nav]);
 
@@ -49,11 +55,17 @@ function WalletPage() {
       <SiteHeader />
       <div className="mx-auto max-w-3xl px-6 py-10">
         <div className="glass glow-emerald rounded-3xl p-8 text-center">
+          <div className="mx-auto mb-4 inline-block rounded-full border border-primary/40 bg-primary/10 px-4 py-1 font-mono text-sm font-bold tracking-widest text-primary">DWC ID: {me.username}</div>
           <div className="text-xs uppercase tracking-widest text-muted-foreground">Wallet balance</div>
           <div className="mt-2 font-display text-5xl font-bold text-gradient-emerald">₹{Number(me.wallet).toFixed(2)}</div>
           <div className="mt-2 text-xs text-muted-foreground">Tasks done: {me.tasks_done} · @{me.username}</div>
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            <div className="rounded-2xl bg-background/40 p-3"><div className="text-[0.65rem] uppercase tracking-widest text-muted-foreground">Days since joined</div><div className="mt-1 font-display text-xl font-bold">{me.created_at ? Math.max(0, Math.floor((Date.now() - new Date(me.created_at).getTime()) / 86400000)) : 0}</div></div>
+            <div className="rounded-2xl bg-background/40 p-3"><div className="text-[0.65rem] uppercase tracking-widest text-muted-foreground">Amount earned</div><div className="mt-1 font-display text-xl font-bold text-primary">₹{earned.toFixed(2)}</div></div>
+          </div>
           <div className="mt-6 flex flex-wrap justify-center gap-2">
             <ReferralBtn code={me.referral_code} pct={refPct} />
+            <TopupBtn me={me} upi={upi} />
             <WithdrawBtn me={me} onDone={load} />
             <HistoryBtn username={me.username} />
           </div>
@@ -86,6 +98,13 @@ function WithdrawBtn({ me, onDone }: any) {
         toast.error("Enter your account number and IFSC");
         return;
       }
+
+      const details0 = method === "bank"
+        ? `Acc: ${accountNumber}, IFSC: ${ifsc}`
+        : method === "upi" ? upiId : "Coupon (2× benefit)";
+      const { error: rpcError } = await supabase.rpc("dwc_request_withdrawal" as any, { p_username: me.username, p_method: method, p_details: details0 } as any);
+      if (!rpcError) { toast.success("Withdrawal requested"); setOpen(false); onDone(); return; }
+      if (!isMissingFn(rpcError)) { toast.error(rpcError.message); return; }
 
       const { data: pending, error: pendingError } = await supabase
         .from("withdrawals")
@@ -166,6 +185,74 @@ function WithdrawBtn({ me, onDone }: any) {
   );
 }
 
+function TopupBtn({ me, upi }: { me: any; upi: string }) {
+  const [open, setOpen] = useState(false);
+  const [amt, setAmt] = useState<number | null>(null);
+  const [custom, setCustom] = useState("");
+  const [isCustom, setIsCustom] = useState(false);
+  const [txn, setTxn] = useState("");
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const amount = isCustom ? Number(custom) : amt ?? 0;
+  const valid = Number.isFinite(amount) && amount > 0;
+  const qrUrl = upi && valid
+    ? `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(`upi://pay?pa=${upi}&pn=DailyChallenge&am=${amount}&cu=INR`)}`
+    : "";
+  function reset() { setAmt(null); setCustom(""); setIsCustom(false); setTxn(""); }
+  async function submit() {
+    if (busyRef.current) return;
+    if (!valid) { toast.error("Choose or enter an amount"); return; }
+    if (!txn.trim()) { toast.error("Enter your transaction ID"); return; }
+    busyRef.current = true; setBusy(true);
+    try {
+      const { error } = await supabase.from("wallet_topups").insert({
+        user_username: me.username, user_name: me.name ?? "", amount, transaction_id: txn.trim(), status: "pending",
+      });
+      if (error) { toast.error(error.message); return; }
+      toast.success("Top-up request sent for approval");
+      setOpen(false); reset();
+    } finally { busyRef.current = false; setBusy(false); }
+  }
+  return (
+    <>
+      <button onClick={() => setOpen(true)} className="btn-ghost-emerald text-sm">Topup</button>
+      {open && (
+        <Modal onClose={() => { setOpen(false); reset(); }}>
+          <h3 className="font-display text-xl font-bold">Top up wallet</h3>
+          <div className="mt-4 grid grid-cols-4 gap-2">
+            {[50, 500, 1000].map((v) => (
+              <button key={v} onClick={() => { setIsCustom(false); setAmt(v); }} className={`rounded-xl border p-3 text-xs ${!isCustom && amt === v ? "border-primary bg-primary/10" : "border-border"}`}>₹{v}</button>
+            ))}
+            <button onClick={() => setIsCustom(true)} className={`rounded-xl border p-3 text-xs ${isCustom ? "border-primary bg-primary/10" : "border-border"}`}>Custom</button>
+          </div>
+          {isCustom && <Field label="Enter amount (₹)"><input type="number" min={1} className={inputCls} value={custom} onChange={(e) => setCustom(e.target.value)} /></Field>}
+          {valid && (
+            <div className="mt-4 rounded-2xl bg-background/60 p-4 text-center">
+              {qrUrl ? (
+                <>
+                  <img src={qrUrl} alt="UPI QR" className="mx-auto h-48 w-48 rounded-xl bg-white p-2" />
+                  <div className="mt-2 text-xs text-muted-foreground">Pay <b className="text-foreground">₹{amount}</b> to UPI ID: <span className="font-mono text-foreground">{upi}</span></div>
+                </>
+              ) : (
+                <div className="text-sm text-muted-foreground">Admin has not configured UPI yet.</div>
+              )}
+            </div>
+          )}
+          {valid && (
+            <>
+              <div className="mt-4 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-xs text-amber-300">
+                After paying, go to your payment screenshot, find the exact transaction ID and paste it here. A false transaction ID may result in rejection.
+              </div>
+              <Field label="Transaction ID"><input className={inputCls} value={txn} onChange={(e) => setTxn(e.target.value)} /></Field>
+              <button onClick={submit} disabled={busy} className="btn-premium mt-5 w-full disabled:cursor-not-allowed disabled:opacity-60">{busy ? "Processing…" : "Submit for approval"}</button>
+            </>
+          )}
+        </Modal>
+      )}
+    </>
+  );
+}
+
 function HistoryBtn({ username }: { username: string }) {
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<any[]>([]);
@@ -179,6 +266,7 @@ function HistoryBtn({ username }: { username: string }) {
       {open && (
         <Modal onClose={() => setOpen(false)}>
           <h3 className="font-display text-xl font-bold">Wallet history</h3>
+          <div className="mt-1 font-mono text-sm font-bold tracking-widest text-primary">DWC ID: {username}</div>
           <div className="mt-4 max-h-96 space-y-2 overflow-y-auto">
             {rows.map((r) => (
               <div key={r.id} className="flex justify-between rounded-xl bg-background/40 p-3 text-sm">
