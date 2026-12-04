@@ -1,20 +1,38 @@
 // Platform capacity. Raise these values in code to accept more signups.
-export const MAX_USERS = 250;
+export const MAX_USERS = 500;
 export const MAX_BUSINESSES = 50;
 export const MAX_TASKS_PER_TYPE = 50;
 export const BUSINESS_MONTHLY_DUE_PER_ACCOUNT = 50;
 export const BUSINESS_COUNT_CHANGED_EVENT = "business-count-changed";
 
-export function calculateBusinessMonthlyDue(businessCount: number): number {
-  return Math.max(0, Math.trunc(businessCount)) * BUSINESS_MONTHLY_DUE_PER_ACCOUNT;
+export type BusinessPackagePurchase = {
+  business_username: string | null;
+  amount: number | string | null;
+};
+
+export function calculateBusinessPackageDue(amount: number | string | null): number {
+  const a = Math.max(0, Number(amount) || 0);
+  if (a < 500) return 75;
+  if (a < 2_000) return 100;
+  if (a < 10_000) return 199;
+  if (a < 18_000) return 499;
+  if (a <= 30_000) return 750;
+  return 1_499;
 }
 
-export function calculateEarnerMonthlyDue(taskCounts: readonly number[]): number {
-  return taskCounts.reduce((total, taskCount) => {
-    const completed = Math.max(0, Math.trunc(taskCount));
-    const due = completed < 3 ? 25 : completed < 5 ? 35 : completed <= 10 ? 45 : 50;
-    return total + due;
-  }, 0);
+export function calculateBusinessMonthlyDue(
+  businessUsernames: readonly string[],
+  purchases: readonly BusinessPackagePurchase[],
+): number {
+  const byBiz = new Map<string, number>();
+  for (const p of purchases) {
+    if (!p.business_username) continue;
+    byBiz.set(p.business_username, (byBiz.get(p.business_username) ?? 0) + calculateBusinessPackageDue(p.amount));
+  }
+  return businessUsernames.reduce(
+    (total, u) => total + (byBiz.get(u) ?? BUSINESS_MONTHLY_DUE_PER_ACCOUNT),
+    0,
+  );
 }
 
 import { supabase } from "@/lib/supabase";
