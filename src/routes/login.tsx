@@ -1,9 +1,8 @@
-
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { SiteHeader } from "@/components/site-header";
 import { supabase } from "@/lib/supabase";
-import { setSession, SUPER_ADMIN } from "@/lib/session";
+import { setSession } from "@/lib/session";
 import { toast } from "sonner";
 import {
   Eye,
@@ -33,6 +32,8 @@ export const Route = createFileRoute("/login")({
         property: "og:description",
         content: "One secure login for earners, businesses and administrators.",
       },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: Login,
@@ -50,40 +51,56 @@ function Login() {
     setL(true);
 
     try {
-      if (
-        username === SUPER_ADMIN.username &&
-        password === SUPER_ADMIN.password
-      ) {
-        setSession({ role: "admin", username });
+      const { data: staff, error: staffErr } = await supabase.rpc("dwc_staff_login" as any, { p_username: username, p_password: password } as any);
+      const st = Array.isArray(staff) ? (staff as any[])[0] : null;
+      if (!staffErr && st?.role === "admin") {
+        setSession({ role: "admin", username, secret: password });
         toast.success("Welcome, Super Admin");
         nav({ to: "/admin" });
         return;
       }
-
-      const { data: u } = await supabase
-        .from("app_users")
-        .select("username,password")
-        .eq("username", username)
-        .maybeSingle();
-
-      if (u && u.password === password) {
-        setSession({ role: "user", username });
-        toast.success("Logged in");
-        nav({ to: "/dashboard" });
+      if (!staffErr && st?.role === "subadmin") {
+        setSession({ role: "subadmin", username, tab: st.allowed_tab, secret: password });
+        toast.success("Welcome, Sub Admin");
+        nav({ to: "/admin" });
         return;
       }
 
-      const { data: b } = await supabase
-        .from("businesses")
-        .select("username,password")
-        .eq("username", username)
-        .maybeSingle();
+      // Secure check inside the database (works for hashed and plain passwords).
+      const { data: role, error: roleErr } = await supabase.rpc("dwc_client_login" as any, { p_username: username, p_password: password } as any);
+      const fnMissing = !!roleErr && /function|schema cache|PGRST202/i.test(`${roleErr.message} ${(roleErr as any).code ?? ""}`);
 
-      if (b && b.password === password) {
-        setSession({ role: "business", username });
-        toast.success("Welcome back");
-        nav({ to: "/business" });
-        return;
+      if (!roleErr) {
+        if (role === "user") {
+          setSession({ role: "user", username });
+          toast.success("Logged in");
+          nav({ to: "/dashboard" });
+          return;
+        }
+        if (role === "business") {
+          setSession({ role: "business", username });
+          toast.success("Welcome back");
+          nav({ to: "/business" });
+          return;
+        }
+      } else if (fnMissing) {
+        // Fallback until the SQL function is installed.
+        const { data: u } = await supabase.from("app_users").select("username,password").eq("username", username).maybeSingle();
+        if (u && u.password === password) {
+          setSession({ role: "user", username });
+          toast.success("Logged in");
+          nav({ to: "/dashboard" });
+          return;
+        }
+        const { data: b } = await supabase.from("businesses").select("username,password").eq("username", username).maybeSingle();
+        if (b && b.password === password) {
+          setSession({ role: "business", username });
+          toast.success("Welcome back");
+          nav({ to: "/business" });
+          return;
+        }
+      } else {
+        throw roleErr;
       }
 
       toast.error("Invalid credentials");
@@ -248,3 +265,4 @@ function Login() {
 }
 
 export { inputCls, Field } from "@/components/ui-kit";
+
