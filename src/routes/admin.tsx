@@ -1,4 +1,3 @@
-
 import { createPortal } from "react-dom";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
@@ -344,7 +343,12 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
             {rows.filter((u) => matchesSearch(q, [u.username, u.name, u.phone], [u.created_at])).map((u) => (
               <tr key={u.username} className="hover:bg-secondary/20">
                 <td className="p-3 font-mono font-bold text-primary">@{u.username}</td>
-                <td className="p-3">{u.name}</td>
+                <td className="p-3">
+                  <div>{u.name}</div>
+                  <div className="mt-0.5 text-xs text-muted-foreground">
+                    {u.district ? `District: ${u.district}` : "District: not added"}
+                  </div>
+                </td>
                 <td className="p-3">{u.phone}</td>
                 <td className="p-3 text-xs text-muted-foreground">{new Date(u.created_at).toLocaleString()}</td>
                 <td className="p-3 font-semibold">₹{u.wallet}</td>
