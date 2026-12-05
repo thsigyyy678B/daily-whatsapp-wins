@@ -2,18 +2,18 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildAdminReport, reportWindow } from "./admin-report";
 
-describe("admin last 10 days report", () => {
+describe("admin last 30 days report", () => {
   const now = new Date(2026, 11, 4, 12, 0);
-  it("includes today and the preceding nine days only", () => {
+  it("includes today and the preceding 29 days only", () => {
     const { start } = reportWindow(now);
-    assert.equal(start.getTime(), new Date(2026, 10, 25).getTime());
+    assert.equal(start.getTime(), new Date(2026, 10, 5).getTime());
     const report = buildAdminReport([
       { created_at: start.toISOString() },
       { created_at: now.toISOString() },
       { created_at: new Date(start.getTime() - 1).toISOString() },
       { created_at: new Date(now.getTime() + 1).toISOString() },
     ], [], [], now);
-    assert.equal(report.days.length, 10);
+    assert.equal(report.days.length, 30);
     assert.equal(report.totals.tasks, 2);
   });
   it("sums submitted views and actual task payout entries in the window", () => {
@@ -23,7 +23,7 @@ describe("admin last 10 days report", () => {
     assert.equal(report.totals.submissions, 2);
     assert.equal(report.totals.payoutCount, 2);
     assert.equal(report.totals.payouts, 15);
-    assert.equal(report.days[9]?.payouts, 15);
+    assert.equal(report.days[29]?.payouts, 15);
   });
 });
 describe("free vs sponsored split", () => {
