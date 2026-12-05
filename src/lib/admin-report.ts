@@ -2,6 +2,16 @@ export type ReportEvent = { created_at: string };
 export type ReportSubmission = { submitted_at: string; views: number | string | null };
 export type ReportPayout = ReportEvent & { amount: number | string | null };
 
+export function buildProfitReport(packages: ReportPayout[], sponsoredRevenue: number, rejectedAmount: number, totalPayout: number, now = new Date()) {
+  const { start, end } = reportWindow(now);
+  const businessPackages = packages.reduce((sum, purchase) => {
+    const time = new Date(purchase.created_at).getTime();
+    const amount = Number(purchase.amount);
+    return Number.isFinite(time) && time >= start.getTime() && time <= end.getTime() && Number.isFinite(amount) && amount > 0 ? sum + amount : sum;
+  }, 0);
+  return { businessPackages, total: businessPackages + sponsoredRevenue + rejectedAmount - totalPayout };
+}
+
 export function reportWindow(now = new Date()) {
   const start = new Date(now);
   start.setHours(0, 0, 0, 0);
@@ -64,3 +74,4 @@ export function buildTypeBreakdown(allTasks: ReportTask[], postedTasks: (ReportE
   });
   return out;
 }
+
