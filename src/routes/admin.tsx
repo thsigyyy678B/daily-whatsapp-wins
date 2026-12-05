@@ -1,3 +1,4 @@
+
 import { createPortal } from "react-dom";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
@@ -1170,7 +1171,7 @@ function WithdrawalsTab() {
       <SearchBox value={q} onChange={setQ} placeholder="Search username or date (e.g. 05/12/2026)" />
       <div className="text-sm text-muted-foreground">{rows.length} requests</div>
       <div className="grid gap-3 md:grid-cols-2">
-        {rows.filter((w) => matchesSearch(q, [w.user_username, w.method, w.status], [w.created_at, w.completed_at])).map((w) => (
+        {rows.filter((w) => matchesSearch(q, [w.user_username, w.method, w.status], [w.created_at, w.completed_at])).sort((a, b) => Number(a.status !== "pending") - Number(b.status !== "pending")).map((w) => (
           <div key={w.id} className="glass rounded-2xl p-4">
             <div className="flex justify-between">
               <div>
@@ -1182,6 +1183,12 @@ function WithdrawalsTab() {
             <div className="mt-2 text-xs text-muted-foreground">Method: <b className="text-foreground">{w.method.toUpperCase()}</b></div>
             <div className="text-xs text-muted-foreground">Details: <b className="text-foreground">{typeof w.details === "string" ? w.details : JSON.stringify(w.details)}</b></div>
             <div className="mt-1 text-[11px] text-muted-foreground">{new Date(w.created_at).toLocaleString()}</div>
+            {w.status === "pending" && w.method === "upi" && typeof w.details === "string" && w.details.trim() && Number(w.amount) > 0 && (
+              <div className="mt-3 rounded-xl bg-background/60 p-3 text-center">
+                <img src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(`upi://pay?pa=${w.details.trim()}&pn=${w.user_username}&am=${Number(w.amount)}&cu=INR`)}`} alt="UPI payment QR" className="mx-auto h-40 w-40 rounded-lg bg-white p-2" loading="lazy" />
+                <div className="mt-2 text-xs text-muted-foreground">Scan to pay <b className="text-foreground">₹{w.amount}</b> to <span className="font-mono text-foreground">{w.details.trim()}</span></div>
+              </div>
+            )}
             {w.status === "pending" && (
               <button className="btn-premium mt-3 text-xs" onClick={() => done(w)}>Mark as done (Withdrawn)</button>
             )}
