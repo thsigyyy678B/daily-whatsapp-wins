@@ -55,11 +55,11 @@ export function AdminReport() {
   useEffect(() => { void load(); }, [load]);
 
   return (
-    <section className="space-y-6" aria-label="Last 10 days report">
+    <section className="space-y-6" aria-label="Last 30 days report">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-2xl font-bold tracking-normal">Report <span className="text-sm font-normal text-muted-foreground">· Last 10 days</span></h2>
-          <p className="mt-1 text-xs text-muted-foreground">{report ? `${report.start.toLocaleDateString("en-IN")} – ${report.end.toLocaleDateString("en-IN")} · Updated ${report.end.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}` : "Today and the previous 9 days"}</p>
+          <h2 className="font-display text-2xl font-bold tracking-normal">Report <span className="text-sm font-normal text-muted-foreground">· Last 30 days</span></h2>
+          <p className="mt-1 text-xs text-muted-foreground">{report ? `${report.start.toLocaleDateString("en-IN")} – ${report.end.toLocaleDateString("en-IN")} · Updated ${report.end.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}` : "Today and the previous 29 days"}</p>
         </div>
         <Button variant="outline" onClick={() => void load()} disabled={loading}><RefreshCw className={loading ? "animate-spin" : ""} />Refresh</Button>
       </header>
@@ -111,7 +111,7 @@ export function AdminReport() {
         <div className="overflow-x-auto border-t border-border pt-5">
           <h3 className="mb-3 font-display font-semibold tracking-normal">Daily breakdown</h3>
           <table className="w-full text-left text-sm"><thead className="text-xs text-muted-foreground"><tr>{["Date", "Tasks posted", "Views got", "Proofs", "Payout given"].map((title) => <th key={title} className="whitespace-nowrap px-3 py-3 font-medium">{title}</th>)}</tr></thead><tbody>{report.days.map((day) => <tr key={day.timestamp} className="border-t border-border tabular-nums"><td className="whitespace-nowrap px-3 py-3">{day.date}</td><td className="px-3 py-3">{number(day.tasks)}</td><td className="px-3 py-3 text-gold">{number(day.views)}</td><td className="px-3 py-3">{number(day.submissions)}</td><td className="px-3 py-3 text-primary">₹{number(day.payouts)}</td></tr>)}</tbody></table>
-          {report.totals.tasks === 0 && report.totals.submissions === 0 && report.totals.payoutCount === 0 && <p className="py-4 text-sm text-muted-foreground">No activity recorded in the last 10 days.</p>}
+          {report.totals.tasks === 0 && report.totals.submissions === 0 && report.totals.payoutCount === 0 && <p className="py-4 text-sm text-muted-foreground">No activity recorded in the last 30 days.</p>}
         </div>
       </>}
     </section>
