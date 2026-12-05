@@ -1,4 +1,3 @@
-
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
@@ -16,6 +15,8 @@ export const Route = createFileRoute("/signup-user")({
       { name: "description", content: "Premium onboarding for WhatsApp status earners. Sign up, accept the terms and start taking paid tasks." },
       { property: "og:title", content: "Create your earner account" },
       { property: "og:description", content: "Join the WhatsApp status earning network in under two minutes." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: SignupUser,
@@ -40,6 +41,7 @@ function SignupUser() {
   const [step, setStep] = useState(1);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [district, setDistrict] = useState("");
   const [ref, setRef] = useState("");
   const [termsUrl, setTermsUrl] = useState("");
   const [aboutUrl, setAboutUrl] = useState("");
@@ -114,6 +116,22 @@ function SignupUser() {
         return;
       }
 
+      const { data: samePhone, error: phoneError } = await supabase
+        .from("app_users")
+        .select("username")
+        .eq("phone", phone.trim())
+        .limit(1);
+
+      if (phoneError) {
+        toast.error("Could not verify WhatsApp number. Please try again.");
+        return;
+      }
+
+      if (samePhone && samePhone.length > 0) {
+        toast.error("An account already exists with this WhatsApp number. A 2nd account is not allowed.");
+        return;
+      }
+
       const u = randomCode(4, true);
       const p = randomCode(4, true);
 
@@ -130,7 +148,7 @@ function SignupUser() {
 
       const referral_code = randomCode(5);
       const { error } = await supabase.from("app_users").insert({
-        username: u, password: p, name, phone, referral_code, referred_by,
+        username: u, password: p, name, phone: phone.trim(), district: district.trim(), referral_code, referred_by,
       });
 
       if (error) {
@@ -198,13 +216,16 @@ function SignupUser() {
                   <Field label="WhatsApp number" hint="Statuses will be posted from this number.">
                     <input className={inputCls} inputMode="tel" placeholder="10-digit number" value={phone} onChange={(e) => setPhone(e.target.value)} />
                   </Field>
+                  <Field label="District" hint="Your home district.">
+                    <input className={inputCls} placeholder="e.g. Malappuram" maxLength={60} value={district} onChange={(e) => setDistrict(e.target.value)} />
+                  </Field>
                   <Field label="Referral code" hint="Optional — a friend earns a bonus.">
                     <input className={`${inputCls} font-mono tracking-[0.25em] uppercase`} placeholder="ABCDE" value={ref} onChange={(e) => setRef(e.target.value.toUpperCase())} />
                   </Field>
                 </div>
 
                 <div className="mt-9 flex justify-end">
-                  <button className="btn-premium px-7 py-3" disabled={!name || !phone || full} onClick={() => setStep(2)}>
+                  <button className="btn-premium px-7 py-3" disabled={!name || !phone || !district.trim() || full} onClick={() => setStep(2)}>
                     Continue
                   </button>
                 </div>
