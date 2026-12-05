@@ -1,3 +1,4 @@
+
 import { createPortal } from "react-dom";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, useCallback } from "react";
@@ -256,6 +257,13 @@ function Dashboard() {
           </div>
         )}
 
+        {me && !String(me.district ?? "").trim() && (
+          <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-4 text-sm sm:flex-row sm:items-center sm:justify-between">
+            <span>Go to the Profile tab and add your district. You need to add your district to take tasks.</span>
+            <Link to="/profile" className="btn-premium shrink-0 text-xs">Add district</Link>
+          </div>
+        )}
+
         {/* Rolling 24-hour limit status banner */}
         <div className="mb-6 rounded-2xl border border-border bg-card/40 p-4 text-xs text-muted-foreground">
           Free tasks taken in last 24 hours:{" "}
@@ -370,6 +378,7 @@ function Dashboard() {
                 freeLimitReached={freeLimitReached}
                 upi={upi}
                 wallet={Number(me?.wallet ?? 0)}
+                needDistrict={!String(me?.district ?? "").trim()}
                 takenCount={takers[t.id] || 0}
                 maintenanceMode={maintenanceMode}
                 onDone={load}
@@ -404,6 +413,7 @@ function Dashboard() {
                 freeLimitReached={freeLimitReached}
                 upi={upi}
                 wallet={Number(me?.wallet ?? 0)}
+                needDistrict={!String(me?.district ?? "").trim()}
                 takenCount={takers[t.id] || 0}
                 maintenanceMode={maintenanceMode}
                 onDone={load}
@@ -568,6 +578,7 @@ function TaskCard({
   freeLimitReached,
   upi,
   wallet,
+  needDistrict,
   takenCount,
   maintenanceMode,
   onDone,
@@ -577,6 +588,7 @@ function TaskCard({
   freeLimitReached: boolean;
   upi: string;
   wallet: number;
+  needDistrict: boolean;
   takenCount: number;
   maintenanceMode: boolean;
   onDone: () => void;
@@ -590,6 +602,11 @@ function TaskCard({
   const full = hasCapacity && takenCount >= task.max_takers;
 
   async function take() {
+    if (needDistrict) {
+      toast.error("Go to the Profile tab and add your district to take tasks.");
+      setOpen(false);
+      return;
+    }
     if (maintenanceMode) {
       toast.error("New tasks are temporarily unavailable during maintenance.");
       setOpen(false);
@@ -973,5 +990,4 @@ function Modal({
     document.body
   );
 }
-
 
