@@ -1,4 +1,3 @@
-
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
@@ -20,6 +19,8 @@ export const Route = createFileRoute("/")({
       },
       { property: "og:title", content: "Daily WhatsApp Challenge" },
       { property: "og:description", content: "Do tasks. Post to WhatsApp status. Get paid." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: Home,
@@ -222,7 +223,7 @@ function Home() {
                 {[
                   "Free & sponsored task tiers",
                   "Referral bonus on a friend's first task",
-                  "Wallet · UPI · Bank · 2× coupons",
+                  "Wallet · UPI · 2× coupons",
                 ].map((li) => (
                   <li
                     key={li}
@@ -373,15 +374,10 @@ function Home() {
                 <Wallet className="h-3.5 w-3.5" /> Withdrawals
               </div>
               <h3 className="mt-4 font-display text-3xl font-bold">
-                Three ways to take your money out
+                Two easy ways to take your money out
               </h3>
-              <div className="mt-8 grid gap-4 sm:grid-cols-3">
+              <div className="mt-8 grid gap-4 sm:grid-cols-2">
                 {[
-                  {
-                    i: Coins,
-                    t: "Bank transfer",
-                    d: "Account number and IFSC code.",
-                  },
                   {
                     i: Wallet,
                     t: "UPI",
@@ -395,7 +391,7 @@ function Home() {
                 ].map((o) => (
                   <div
                     key={o.t}
-                    className="rounded-2xl border border-border bg-white/[0.02] p-5"
+                    className="rounded-2xl border border-border bg-white/[0.02] p-5 transition-all duration-300 hover:-translate-y-1 hover:border-primary/40 hover:bg-primary/[0.05]"
                   >
                     <div className="icon-tile">
                       <o.i className="h-4 w-4" />
