@@ -188,20 +188,18 @@ function WithdrawBtn({ me, onDone }: any) {
 function TopupBtn({ me, upi }: { me: any; upi: string }) {
   const [open, setOpen] = useState(false);
   const [amt, setAmt] = useState<number | null>(null);
-  const [custom, setCustom] = useState("");
-  const [isCustom, setIsCustom] = useState(false);
   const [txn, setTxn] = useState("");
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const amount = isCustom ? Number(custom) : amt ?? 0;
+  const amount = amt ?? 0;
   const valid = Number.isFinite(amount) && amount > 0;
   const qrUrl = upi && valid
     ? `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(`upi://pay?pa=${upi}&pn=DailyChallenge&am=${amount}&cu=INR`)}`
     : "";
-  function reset() { setAmt(null); setCustom(""); setIsCustom(false); setTxn(""); }
+  function reset() { setAmt(null); setTxn(""); }
   async function submit() {
     if (busyRef.current) return;
-    if (!valid) { toast.error("Choose or enter an amount"); return; }
+    if (!valid) { toast.error("Choose an amount"); return; }
     if (!txn.trim()) { toast.error("Enter your transaction ID"); return; }
     busyRef.current = true; setBusy(true);
     try {
@@ -220,12 +218,10 @@ function TopupBtn({ me, upi }: { me: any; upi: string }) {
         <Modal onClose={() => { setOpen(false); reset(); }}>
           <h3 className="font-display text-xl font-bold">Top up wallet</h3>
           <div className="mt-4 grid grid-cols-4 gap-2">
-            {[50, 500, 1000].map((v) => (
-              <button key={v} onClick={() => { setIsCustom(false); setAmt(v); }} className={`rounded-xl border p-3 text-xs ${!isCustom && amt === v ? "border-primary bg-primary/10" : "border-border"}`}>₹{v}</button>
+            {[100, 500, 1000, 2000].map((v) => (
+              <button key={v} onClick={() => setAmt(v)} className={`rounded-xl border p-3 text-xs ${amt === v ? "border-primary bg-primary/10" : "border-border"}`}>₹{v}</button>
             ))}
-            <button onClick={() => setIsCustom(true)} className={`rounded-xl border p-3 text-xs ${isCustom ? "border-primary bg-primary/10" : "border-border"}`}>Custom</button>
           </div>
-          {isCustom && <Field label="Enter amount (₹)"><input type="number" min={1} className={inputCls} value={custom} onChange={(e) => setCustom(e.target.value)} /></Field>}
           {valid && (
             <div className="mt-4 rounded-2xl bg-background/60 p-4 text-center">
               {qrUrl ? (
