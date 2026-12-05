@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildAdminReport, reportWindow } from "./admin-report";
+import { buildAdminReport, buildProfitReport, reportWindow } from "./admin-report";
 
 describe("admin last 30 days report", () => {
   const now = new Date(2026, 11, 4, 12, 0);
@@ -35,3 +35,22 @@ describe("free vs sponsored split", () => {
     assert.deepEqual(r, { freePosted: 1, paidPosted: 1, freeAccepted: 1, paidAccepted: 1, freeRejected: 1, freeSaved: 5, paidUnlocks: 1, paidRevenue: 30 });
   });
 });
+
+describe("total profit earned", () => {
+  const now = new Date(2026, 11, 5, 12, 0);
+  it("adds all business packages, sponsored fees and rejected amounts then subtracts task payouts", () => {
+    const result = buildProfitReport([{ created_at: now.toISOString(), amount: 500 }, { created_at: now.toISOString(), amount: "1000" }], 300, 50, 600, now);
+    assert.deepEqual(result, { businessPackages: 1500, total: 1250 });
+  });
+  it("includes only packages within the same 30-day window and ignores invalid amounts", () => {
+    const { start } = reportWindow(now);
+    const result = buildProfitReport([
+      { created_at: start.toISOString(), amount: 100 },
+      { created_at: new Date(start.getTime() - 1).toISOString(), amount: 500 },
+      { created_at: new Date(now.getTime() + 1).toISOString(), amount: 500 },
+      { created_at: now.toISOString(), amount: "invalid" },
+    ], 0, 0, 200, now);
+    assert.deepEqual(result, { businessPackages: 100, total: -100 });
+  });
+});
+
