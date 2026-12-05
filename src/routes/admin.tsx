@@ -1,4 +1,3 @@
-
 import { createPortal } from "react-dom";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
@@ -252,10 +251,39 @@ function Admin() {
   );
 }
 
+function matchesSearch(q: string, texts: unknown[], dates: unknown[]): boolean {
+  const n = q.trim().toLowerCase().replace(/^@/, "");
+  if (!n) return true;
+  const hay: string[] = texts.map((t) => String(t ?? "").toLowerCase());
+  for (const d of dates) {
+    if (!d) continue;
+    const dt = new Date(String(d));
+    if (isNaN(dt.getTime())) continue;
+    const dd = String(dt.getDate()).padStart(2, "0");
+    const mm = String(dt.getMonth() + 1).padStart(2, "0");
+    const y = dt.getFullYear();
+    hay.push(`${y}-${mm}-${dd}`, `${dd}/${mm}/${y}`, `${dd}-${mm}-${y}`, `${dt.getDate()}/${dt.getMonth() + 1}/${y}`, dt.toLocaleString().toLowerCase());
+  }
+  return hay.some((h) => h.includes(n));
+}
+
+function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
+  return (
+    <input
+      type="search"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      placeholder={placeholder}
+      className="w-full rounded-xl border border-border bg-secondary/40 px-4 py-2 text-sm sm:max-w-sm"
+    />
+  );
+}
+
 function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
   const [rows, setRows] = useState<any[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [q, setQ] = useState("");
 
   const load = () => supabase.from("app_users").select("*").order("created_at", { ascending: false }).then(({ data }) => setRows(data ?? []));
   useEffect(() => { load(); }, []);
@@ -294,6 +322,7 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
 
   return (
     <div className="space-y-4">
+      <SearchBox value={q} onChange={setQ} placeholder="Search username, name or date (e.g. 05/12/2026)" />
       <div className="text-sm text-muted-foreground">{rows.length} registered earners</div>
       <div className="overflow-x-auto rounded-2xl border border-border">
         <table className="w-full text-left text-sm">
@@ -311,7 +340,7 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {rows.map((u) => (
+            {rows.filter((u) => matchesSearch(q, [u.username, u.name, u.phone], [u.created_at])).map((u) => (
               <tr key={u.username} className="hover:bg-secondary/20">
                 <td className="p-3 font-mono font-bold text-primary">@{u.username}</td>
                 <td className="p-3">{u.name}</td>
@@ -772,6 +801,7 @@ function SubmissionsTab() {
   const [rows, setRows] = useState<any[]>([]);
   const [previewProof, setPreviewProof] = useState<string | null>(null);
   const [tags, setTags] = useState<Record<string, string>>({});
+  const [q, setQ] = useState("");
 
   const load = async () => {
     const { data } = await supabase
@@ -813,9 +843,10 @@ function SubmissionsTab() {
   return (
     <div className="space-y-4">
       <ArchiveBar />
+      <SearchBox value={q} onChange={setQ} placeholder="Search username, task name or date (e.g. 05/12/2026)" />
       <div className="text-sm text-muted-foreground">{rows.length} pending submissions</div>
       <div className="grid gap-4 md:grid-cols-2">
-        {rows.map((a) => {
+        {rows.filter((a) => matchesSearch(q, [a.user_username, a.task?.name, a.whatsapp_number], [a.submitted_at, a.assigned_at])).map((a) => {
           const review = submissionReview(a);
           const viewDifference = review.submittedViews - review.requiredViews;
 
@@ -1118,6 +1149,7 @@ function CampaignsTab() {
 
 function WithdrawalsTab() {
   const [rows, setRows] = useState<any[]>([]);
+  const [q, setQ] = useState("");
   const load = () => supabase.from("withdrawals").select("*").order("created_at", { ascending: false }).then(({ data }) => setRows(data ?? []));
   useEffect(() => { load(); }, []);
 
@@ -1135,9 +1167,10 @@ function WithdrawalsTab() {
 
   return (
     <div className="space-y-4">
+      <SearchBox value={q} onChange={setQ} placeholder="Search username or date (e.g. 05/12/2026)" />
       <div className="text-sm text-muted-foreground">{rows.length} requests</div>
       <div className="grid gap-3 md:grid-cols-2">
-        {rows.map((w) => (
+        {rows.filter((w) => matchesSearch(q, [w.user_username, w.method, w.status], [w.created_at, w.completed_at])).map((w) => (
           <div key={w.id} className="glass rounded-2xl p-4">
             <div className="flex justify-between">
               <div>
@@ -1162,6 +1195,7 @@ function WithdrawalsTab() {
 function WalletApprovalsTab() {
   const [rows, setRows] = useState<any[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [q, setQ] = useState("");
   const load = () => supabase.from("wallet_topups").select("*").order("created_at", { ascending: false }).then(({ data }) => setRows(data ?? []));
   useEffect(() => { load(); }, []);
 
@@ -1195,9 +1229,10 @@ function WalletApprovalsTab() {
 
   return (
     <div className="space-y-4">
+      <SearchBox value={q} onChange={setQ} placeholder="Search username, name, transaction ID or date" />
       <div className="text-sm text-muted-foreground">{rows.length} top-up requests</div>
       <div className="grid gap-3 md:grid-cols-2">
-        {rows.map((t) => (
+        {rows.filter((t) => matchesSearch(q, [t.user_username, t.user_name, t.transaction_id, t.status], [t.created_at, t.reviewed_at])).map((t) => (
           <div key={t.id} className="glass rounded-2xl p-4">
             <div className="flex justify-between">
               <div>
