@@ -15,6 +15,7 @@ import { Route as BusinessRouteImport } from './routes/business'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as NetworkRouteImport } from './routes/network'
+import { Route as ProfileRouteImport } from './routes/profile'
 import { Route as SignupBusinessRouteImport } from './routes/signup-business'
 import { Route as SignupUserRouteImport } from './routes/signup-user'
 import { Route as StatusRouteImport } from './routes/status'
@@ -50,6 +51,11 @@ const NetworkRoute = NetworkRouteImport.update({
   path: '/network',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ProfileRoute = ProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SignupBusinessRoute = SignupBusinessRouteImport.update({
   id: '/signup-business',
   path: '/signup-business',
@@ -78,6 +84,7 @@ export interface FileRoutesByFullPath {
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
   '/network': typeof NetworkRoute
+  '/profile': typeof ProfileRoute
   '/signup-business': typeof SignupBusinessRoute
   '/signup-user': typeof SignupUserRoute
   '/status': typeof StatusRoute
@@ -90,6 +97,7 @@ export interface FileRoutesByTo {
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
   '/network': typeof NetworkRoute
+  '/profile': typeof ProfileRoute
   '/signup-business': typeof SignupBusinessRoute
   '/signup-user': typeof SignupUserRoute
   '/status': typeof StatusRoute
@@ -103,6 +111,7 @@ export interface FileRoutesById {
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
   '/network': typeof NetworkRoute
+  '/profile': typeof ProfileRoute
   '/signup-business': typeof SignupBusinessRoute
   '/signup-user': typeof SignupUserRoute
   '/status': typeof StatusRoute
@@ -117,6 +126,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/login'
     | '/network'
+    | '/profile'
     | '/signup-business'
     | '/signup-user'
     | '/status'
@@ -129,6 +139,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/login'
     | '/network'
+    | '/profile'
     | '/signup-business'
     | '/signup-user'
     | '/status'
@@ -141,6 +152,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/login'
     | '/network'
+    | '/profile'
     | '/signup-business'
     | '/signup-user'
     | '/status'
@@ -154,6 +166,7 @@ export interface RootRouteChildren {
   DashboardRoute: typeof DashboardRoute
   LoginRoute: typeof LoginRoute
   NetworkRoute: typeof NetworkRoute
+  ProfileRoute: typeof ProfileRoute
   SignupBusinessRoute: typeof SignupBusinessRoute
   SignupUserRoute: typeof SignupUserRoute
   StatusRoute: typeof StatusRoute
@@ -204,6 +217,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof NetworkRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/profile': {
+      id: '/profile'
+      path: '/profile'
+      fullPath: '/profile'
+      preLoaderRoute: typeof ProfileRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/signup-business': {
       id: '/signup-business'
       path: '/signup-business'
@@ -242,6 +262,7 @@ const rootRouteChildren: RootRouteChildren = {
   DashboardRoute: DashboardRoute,
   LoginRoute: LoginRoute,
   NetworkRoute: NetworkRoute,
+  ProfileRoute: ProfileRoute,
   SignupBusinessRoute: SignupBusinessRoute,
   SignupUserRoute: SignupUserRoute,
   StatusRoute: StatusRoute,
