@@ -1,3 +1,4 @@
+
 import { Link, useRouterState, useNavigate } from "@tanstack/react-router";
 import { getSession, clearSession } from "@/lib/session";
 import { useEffect, useState } from "react";
@@ -10,6 +11,7 @@ import {
   Wallet,
   X,
   BarChart3,
+  UserRound,
 } from "lucide-react";
 
 export function SiteHeader() {
@@ -128,9 +130,14 @@ export function SiteHeader() {
                 </Link>
 
                 {session?.role === "user" && (
+                  <>
                   <Link to="/wallet" className="btn-soft">
                     <Wallet className="h-4 w-4" /> Wallet
                   </Link>
+                  <Link to="/profile" className="btn-soft">
+                    <UserRound className="h-4 w-4" /> Profile
+                  </Link>
+                  </>
                 )}
 
                 {session?.role === "business" && (
@@ -180,9 +187,14 @@ export function SiteHeader() {
                   </Link>
 
                   {session?.role === "user" && (
+                    <>
                     <Link to="/wallet" className="btn-soft w-full">
                       <Wallet className="h-4 w-4" /> Wallet
                     </Link>
+                    <Link to="/profile" className="btn-soft w-full">
+                      <UserRound className="h-4 w-4" /> Profile
+                    </Link>
+                    </>
                   )}
 
                   {session?.role === "business" && (
@@ -213,3 +225,4 @@ export function SiteHeader() {
     </header>
   );
 }
+
