@@ -5,13 +5,13 @@ export type ReportPayout = ReportEvent & { amount: number | string | null };
 export function reportWindow(now = new Date()) {
   const start = new Date(now);
   start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - 9);
+  start.setDate(start.getDate() - 29);
   return { start, end: now };
 }
 
 export function buildAdminReport(tasks: ReportEvent[], submissions: ReportSubmission[], payouts: ReportPayout[], now = new Date()) {
   const { start, end } = reportWindow(now);
-  const days = Array.from({ length: 10 }, (_, index) => {
+  const days = Array.from({ length: 30 }, (_, index) => {
     const date = new Date(start);
     date.setDate(date.getDate() + index);
     return { timestamp: date.getTime(), date: date.toLocaleDateString("en-IN", { day: "numeric", month: "short" }), tasks: 0, submissions: 0, views: 0, payoutCount: 0, payouts: 0 };
@@ -41,7 +41,7 @@ export type ReportTask = { id: string; type: string | null; payout: number | str
 export type ReportReview = { task_id: string; status: string; submitted_at: string };
 export type ReportUnlock = { task_id: string; assigned_at: string };
 
-// Free vs sponsored split for the same 10-day window.
+// Free vs sponsored split for the same 30-day window.
 export function buildTypeBreakdown(allTasks: ReportTask[], postedTasks: (ReportEvent & { type: string | null })[], reviews: ReportReview[], unlocks: ReportUnlock[], now = new Date()) {
   const { start, end } = reportWindow(now);
   const inWindow = (value: string) => { const t = new Date(value).getTime(); return Number.isFinite(t) && t >= start.getTime() && t <= end.getTime(); };
@@ -64,4 +64,3 @@ export function buildTypeBreakdown(allTasks: ReportTask[], postedTasks: (ReportE
   });
   return out;
 }
-
