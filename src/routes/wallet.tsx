@@ -55,6 +55,8 @@ function WalletPage() {
       <SiteHeader />
       <div className="mx-auto max-w-3xl px-6 py-10">
         <div className="glass glow-emerald rounded-3xl p-8 text-center">
+          <div className="font-display text-xl font-bold">{me.name}</div>
+          <div className="mb-2 text-xs text-muted-foreground">District: {String(me.district ?? "").trim() || "Not added"}</div>
           <div className="mx-auto mb-4 inline-block rounded-full border border-primary/40 bg-primary/10 px-4 py-1 font-mono text-sm font-bold tracking-widest text-primary">DWC ID: {me.username}</div>
           <div className="text-xs uppercase tracking-widest text-muted-foreground">Wallet balance</div>
           <div className="mt-2 font-display text-5xl font-bold text-gradient-emerald">₹{Number(me.wallet).toFixed(2)}</div>
@@ -67,7 +69,7 @@ function WalletPage() {
             <ReferralBtn code={me.referral_code} pct={refPct} />
             <TopupBtn me={me} upi={upi} />
             <WithdrawBtn me={me} onDone={load} />
-            <HistoryBtn username={me.username} />
+            <HistoryBtn username={me.username} name={me.name} district={me.district} />
           </div>
         </div>
       </div>
@@ -78,7 +80,7 @@ function WalletPage() {
 function WithdrawBtn({ me, onDone }: any) {
   const [open, setOpen] = useState(false);
   const [method, setMethod] = useState<"bank" | "upi" | "coupon">("upi");
-  const [d1, setD1] = useState(""); const [d2, setD2] = useState("");
+  const [d1, setD1] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
   async function submit() {
@@ -88,20 +90,16 @@ function WithdrawBtn({ me, onDone }: any) {
 
     try {
       const upiId = d1.trim();
-      const accountNumber = d1.trim();
-      const ifsc = d2.trim();
       if (method === "upi" && !upiId) {
         toast.error("Enter your UPI ID");
         return;
       }
-      if (method === "bank" && (!accountNumber || !ifsc)) {
-        toast.error("Enter your account number and IFSC");
+      if (method === "bank") {
+        toast.error("We are not currently providing bank payment please use upi or coupon");
         return;
       }
 
-      const details0 = method === "bank"
-        ? `Acc: ${accountNumber}, IFSC: ${ifsc}`
-        : method === "upi" ? upiId : "Coupon (2× benefit)";
+      const details0 = method === "upi" ? upiId : "Coupon (2× benefit)";
       const { error: rpcError } = await supabase.rpc("dwc_request_withdrawal" as any, { p_username: me.username, p_method: method, p_details: details0 } as any);
       if (!rpcError) { toast.success("Withdrawal requested"); setOpen(false); onDone(); return; }
       if (!isMissingFn(rpcError)) { toast.error(rpcError.message); return; }
@@ -137,9 +135,7 @@ function WithdrawBtn({ me, onDone }: any) {
         return;
       }
 
-      const details = method === "bank"
-        ? `Acc: ${accountNumber}, IFSC: ${ifsc}`
-        : method === "upi" ? upiId : "Coupon (2× benefit)";
+      const details = method === "upi" ? upiId : "Coupon (2× benefit)";
       const { error } = await supabase.from("withdrawals").insert({
         user_username: me.username, amount: balance, method, details, status: "pending",
       });
@@ -173,12 +169,11 @@ function WithdrawBtn({ me, onDone }: any) {
           )}
           {method === "upi" && <Field label="UPI ID"><input className={inputCls} value={d1} onChange={(e) => setD1(e.target.value)} /></Field>}
           {method === "bank" && (
-            <>
-              <Field label="Account number"><input className={inputCls} value={d1} onChange={(e) => setD1(e.target.value)} /></Field>
-              <Field label="IFSC"><input className={inputCls} value={d2} onChange={(e) => setD2(e.target.value)} /></Field>
-            </>
+            <div className="mt-4 rounded-xl border border-amber-400/40 bg-amber-400/10 p-4 text-center text-sm text-amber-300">
+              We are not currently providing bank payment please use upi or coupon
+            </div>
           )}
-          <button onClick={submit} disabled={submitting} className="btn-premium mt-5 w-full disabled:cursor-not-allowed disabled:opacity-60">{submitting ? "Processing…" : "Request withdrawal"}</button>
+          <button onClick={submit} disabled={submitting || method === "bank"} className="btn-premium mt-5 w-full disabled:cursor-not-allowed disabled:opacity-60">{submitting ? "Processing…" : "Request withdrawal"}</button>
         </Modal>
       )}
     </>
@@ -249,7 +244,7 @@ function TopupBtn({ me, upi }: { me: any; upi: string }) {
   );
 }
 
-function HistoryBtn({ username }: { username: string }) {
+function HistoryBtn({ username, name, district }: { username: string; name?: string | null; district?: string | null }) {
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<any[]>([]);
   useEffect(() => {
@@ -262,6 +257,8 @@ function HistoryBtn({ username }: { username: string }) {
       {open && (
         <Modal onClose={() => setOpen(false)}>
           <h3 className="font-display text-xl font-bold">Wallet history</h3>
+          <div className="mt-1 text-sm font-semibold">{name}</div>
+          <div className="text-xs text-muted-foreground">District: {String(district ?? "").trim() || "Not added"}</div>
           <div className="mt-1 font-mono text-sm font-bold tracking-widest text-primary">DWC ID: {username}</div>
           <div className="mt-4 max-h-96 space-y-2 overflow-y-auto">
             {rows.map((r) => (
@@ -305,3 +302,4 @@ function Modal({ children, onClose }: { children: React.ReactNode; onClose: () =
     document.body,
   );
 }
+
