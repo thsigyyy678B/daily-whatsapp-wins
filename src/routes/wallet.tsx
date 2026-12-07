@@ -7,7 +7,7 @@ import { getSession } from "@/lib/session";
 import { isMissingFn } from "@/lib/secure";
 import { toast } from "sonner";
 import { Field, inputCls } from "./login";
-import { Gift, Share2, Wallet } from "lucide-react";
+import { Gift, MessageCircle, Share2, Wallet } from "lucide-react";
 
 export const Route = createFileRoute("/wallet")({
   head: () => ({
@@ -29,13 +29,14 @@ function WalletPage() {
   const [refPct, setRefPct] = useState(10);
   const [earned, setEarned] = useState(0);
   const [upi, setUpi] = useState("");
+  const [adminWhatsApp, setAdminWhatsApp] = useState("");
 
   const load = useCallback(async () => {
     const s = getSession();
     if (!s || s.role !== "user") { nav({ to: "/login" }); return; }
     const [{ data: u }, { data: settings }, { data: hist }] = await Promise.all([
       supabase.from("app_users").select("*").eq("username", s.username).maybeSingle(),
-      supabase.from("settings").select("key,value").in("key", ["referral_percent", "upi_id"]),
+      supabase.from("settings").select("key,value").in("key", ["referral_percent", "upi_id", "admin_whatsapp_number"]),
       supabase.from("wallet_history").select("amount").eq("user_username", s.username),
     ]);
     setMe(u);
@@ -43,6 +44,7 @@ function WalletPage() {
     settings?.forEach((r) => {
       if (r.key === "referral_percent") setRefPct(Number(r.value));
       if (r.key === "upi_id") setUpi(String(r.value ?? ""));
+      if (r.key === "admin_whatsapp_number") setAdminWhatsApp(String(r.value ?? ""));
     });
   }, [nav]);
 
@@ -55,6 +57,7 @@ function WalletPage() {
       <SiteHeader />
       <div className="mx-auto max-w-3xl px-6 py-10">
         <div className="glass glow-emerald rounded-3xl p-8 text-center">
+          <div className="mb-5 font-display text-xs font-semibold uppercase tracking-[0.22em] text-gradient-emerald">Daily WhatsApp Challenge <span className="text-muted-foreground">— network dot com</span></div>
           <div className="font-display text-xl font-bold">{me.name}</div>
           <div className="mb-2 text-xs text-muted-foreground">District: {String(me.district ?? "").trim() || "Not added"}</div>
           <div className="mx-auto mb-4 inline-block rounded-full border border-primary/40 bg-primary/10 px-4 py-1 font-mono text-sm font-bold tracking-widest text-primary">DWC ID: {me.username}</div>
@@ -67,7 +70,7 @@ function WalletPage() {
           </div>
           <div className="mt-6 flex flex-wrap justify-center gap-2">
             <ReferralBtn code={me.referral_code} pct={refPct} />
-            <TopupBtn me={me} upi={upi} />
+            <TopupBtn me={me} upi={upi} whatsapp={adminWhatsApp} />
             <WithdrawBtn me={me} onDone={load} />
             <HistoryBtn username={me.username} name={me.name} district={me.district} />
           </div>
@@ -81,6 +84,7 @@ function WithdrawBtn({ me, onDone }: any) {
   const [open, setOpen] = useState(false);
   const [method, setMethod] = useState<"bank" | "upi" | "coupon">("upi");
   const [d1, setD1] = useState("");
+  const [amtText, setAmtText] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
   async function submit() {
@@ -90,6 +94,16 @@ function WithdrawBtn({ me, onDone }: any) {
 
     try {
       const upiId = d1.trim();
+      const want = Number(amtText);
+      const current = Number(me.wallet ?? 0);
+      if (!/^\d+(\.\d{1,2})?$/.test(amtText.trim()) || !Number.isFinite(want) || want <= 0) {
+        toast.error("Enter a valid amount");
+        return;
+      }
+      if (want > current) {
+        toast.error("Amount is more than your wallet balance");
+        return;
+      }
       if (method === "upi" && !upiId) {
         toast.error("Enter your UPI ID");
         return;
@@ -100,7 +114,7 @@ function WithdrawBtn({ me, onDone }: any) {
       }
 
       const details0 = method === "upi" ? upiId : "Coupon (2× benefit)";
-      const { error: rpcError } = await supabase.rpc("dwc_request_withdrawal" as any, { p_username: me.username, p_method: method, p_details: details0 } as any);
+      const { error: rpcError } = await supabase.rpc("dwc_request_withdrawal" as any, { p_username: me.username, p_method: method, p_details: details0, p_amount: want } as any);
       if (!rpcError) { toast.success("Withdrawal requested"); setOpen(false); onDone(); return; }
       if (!isMissingFn(rpcError)) { toast.error(rpcError.message); return; }
 
@@ -134,14 +148,18 @@ function WithdrawBtn({ me, onDone }: any) {
         toast.error("Wallet empty");
         return;
       }
+      if (want > balance) {
+        toast.error("Amount is more than your wallet balance");
+        return;
+      }
 
       const details = method === "upi" ? upiId : "Coupon (2× benefit)";
       const { error } = await supabase.from("withdrawals").insert({
-        user_username: me.username, amount: balance, method, details, status: "pending",
+        user_username: me.username, amount: want, method, details, status: "pending",
       });
       if (error) { toast.error(error.message); return; }
-      await supabase.from("app_users").update({ wallet: 0 }).eq("username", me.username);
-      await supabase.from("wallet_history").insert({ user_username: me.username, amount: -balance, type: "withdraw_pending", note: `via ${method}` });
+      await supabase.from("app_users").update({ wallet: Math.round((balance - want) * 100) / 100 }).eq("username", me.username);
+      await supabase.from("wallet_history").insert({ user_username: me.username, amount: -want, type: "withdraw_pending", note: `via ${method}` });
       toast.success("Withdrawal requested");
       setOpen(false); onDone();
     } finally {
@@ -154,7 +172,9 @@ function WithdrawBtn({ me, onDone }: any) {
       <button onClick={() => setOpen(true)} className="btn-premium text-sm"><Wallet className="h-4 w-4" /> Withdraw</button>
       {open && (
         <Modal onClose={() => setOpen(false)}>
-          <h3 className="font-display text-xl font-bold">Withdraw ₹{me.wallet}</h3>
+          <h3 className="font-display text-xl font-bold">Withdraw</h3>
+          <div className="mt-1 text-xs text-muted-foreground">Wallet balance: ₹{Number(me.wallet).toFixed(2)}</div>
+          <Field label="Amount to withdraw (₹)"><input className={inputCls} inputMode="decimal" value={amtText} onChange={(e) => setAmtText(e.target.value.replace(/[^0-9.]/g, ""))} placeholder={`Max ₹${Number(me.wallet).toFixed(2)}`} /></Field>
           <div className="mt-4 grid grid-cols-3 gap-2">
             {(["upi", "bank", "coupon"] as const).map((m) => (
               <button key={m} onClick={() => setMethod(m)} className={`rounded-xl border p-3 text-xs ${method === m ? "border-primary bg-primary/10" : "border-border"}`}>
@@ -164,7 +184,7 @@ function WithdrawBtn({ me, onDone }: any) {
           </div>
           {method === "coupon" && (
             <div className="mt-4 rounded-xl bg-primary/10 p-4 text-center text-sm">
-              🎁 You'll receive a <b className="text-gradient-emerald">₹{Number(me.wallet) * 2}</b> shopping coupon on WhatsApp.
+              🎁 You'll receive a <b className="text-gradient-emerald">₹{(Number(amtText) > 0 ? Number(amtText) : 0) * 2}</b> shopping coupon on WhatsApp.
             </div>
           )}
           {method === "upi" && <Field label="UPI ID"><input className={inputCls} value={d1} onChange={(e) => setD1(e.target.value)} /></Field>}
@@ -180,10 +200,11 @@ function WithdrawBtn({ me, onDone }: any) {
   );
 }
 
-function TopupBtn({ me, upi }: { me: any; upi: string }) {
+function TopupBtn({ me, upi, whatsapp }: { me: any; upi: string; whatsapp: string }) {
   const [open, setOpen] = useState(false);
   const [amt, setAmt] = useState<number | null>(null);
   const [txn, setTxn] = useState("");
+  const [sent, setSent] = useState<{ amount: number; transactionId: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const amount = amt ?? 0;
@@ -191,19 +212,24 @@ function TopupBtn({ me, upi }: { me: any; upi: string }) {
   const qrUrl = upi && valid
     ? `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(`upi://pay?pa=${upi}&pn=DailyChallenge&am=${amount}&cu=INR`)}`
     : "";
-  function reset() { setAmt(null); setTxn(""); }
+  const whatsappNumber = whatsapp.replace(/[^0-9]/g, "");
+  const whatsappMessage = sent ? encodeURIComponent(
+    `Hello Admin, I have done the wallet top-up payment.\n\nUser ID: ${me.username}\nName: ${me.name ?? ""}\nAmount: ₹${sent.amount}\nTransaction ID: ${sent.transactionId}\n\nI have attached my payment screenshot with this message. Please verify my top-up.`,
+  ) : "";
+  function reset() { setAmt(null); setTxn(""); setSent(null); }
   async function submit() {
     if (busyRef.current) return;
     if (!valid) { toast.error("Choose an amount"); return; }
     if (!txn.trim()) { toast.error("Enter your transaction ID"); return; }
     busyRef.current = true; setBusy(true);
     try {
+      const transactionId = txn.trim();
       const { error } = await supabase.from("wallet_topups").insert({
-        user_username: me.username, user_name: me.name ?? "", amount, transaction_id: txn.trim(), status: "pending",
+        user_username: me.username, user_name: me.name ?? "", amount, transaction_id: transactionId, status: "pending",
       });
       if (error) { toast.error(error.message); return; }
+      setSent({ amount, transactionId });
       toast.success("Top-up request sent for approval");
-      setOpen(false); reset();
     } finally { busyRef.current = false; setBusy(false); }
   }
   return (
@@ -211,31 +237,49 @@ function TopupBtn({ me, upi }: { me: any; upi: string }) {
       <button onClick={() => setOpen(true)} className="btn-ghost-emerald text-sm">Topup</button>
       {open && (
         <Modal onClose={() => { setOpen(false); reset(); }}>
-          <h3 className="font-display text-xl font-bold">Top up wallet</h3>
-          <div className="mt-4 grid grid-cols-4 gap-2">
-            {[100, 500, 1000, 2000].map((v) => (
-              <button key={v} onClick={() => setAmt(v)} className={`rounded-xl border p-3 text-xs ${amt === v ? "border-primary bg-primary/10" : "border-border"}`}>₹{v}</button>
-            ))}
-          </div>
-          {valid && (
-            <div className="mt-4 rounded-2xl bg-background/60 p-4 text-center">
-              {qrUrl ? (
-                <>
-                  <img src={qrUrl} alt="UPI QR" className="mx-auto h-48 w-48 rounded-xl bg-white p-2" />
-                  <div className="mt-2 text-xs text-muted-foreground">Pay <b className="text-foreground">₹{amount}</b> to UPI ID: <span className="font-mono text-foreground">{upi}</span></div>
-                </>
+          {sent ? (
+            <div className="text-center">
+              <h3 className="font-display text-xl font-bold">Top-up request sent</h3>
+              <p className="mt-3 text-sm text-muted-foreground">To make the top-up faster, click the button below and send the prepared WhatsApp message.</p>
+              <div className="mt-4 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-xs text-amber-300">Attach your payment screenshot in the WhatsApp chat before sending. No screenshot is uploaded on this platform.</div>
+              {whatsappNumber ? (
+                <a href={`https://wa.me/${whatsappNumber}?text=${whatsappMessage}`} target="_blank" rel="noreferrer" className="btn-premium mt-5 flex w-full items-center justify-center gap-2">
+                  <MessageCircle className="h-4 w-4" /> Send top-up details on WhatsApp
+                </a>
               ) : (
-                <div className="text-sm text-muted-foreground">Admin has not configured UPI yet.</div>
+                <div className="mt-5 rounded-xl bg-secondary/50 p-3 text-xs text-muted-foreground">Admin has not configured the top-up WhatsApp number yet.</div>
               )}
+              <button onClick={() => { setOpen(false); reset(); }} className="btn-ghost-emerald mt-3 w-full">Done</button>
             </div>
-          )}
-          {valid && (
+          ) : (
             <>
-              <div className="mt-4 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-xs text-amber-300">
-                After paying, go to your payment screenshot, find the exact transaction ID and paste it here. A false transaction ID may result in rejection.
+              <h3 className="font-display text-xl font-bold">Top up wallet</h3>
+              <div className="mt-4 grid grid-cols-3 gap-2">
+                {[100, 500, 1000, 2000, 5000].map((v) => (
+                  <button key={v} onClick={() => setAmt(v)} className={`rounded-xl border p-3 text-xs ${amt === v ? "border-primary bg-primary/10" : "border-border"}`}>₹{v}</button>
+                ))}
               </div>
-              <Field label="Transaction ID"><input className={inputCls} value={txn} onChange={(e) => setTxn(e.target.value)} /></Field>
-              <button onClick={submit} disabled={busy} className="btn-premium mt-5 w-full disabled:cursor-not-allowed disabled:opacity-60">{busy ? "Processing…" : "Submit for approval"}</button>
+              {valid && (
+                <div className="mt-4 rounded-2xl bg-background/60 p-4 text-center">
+                  {qrUrl ? (
+                    <>
+                      <img src={qrUrl} alt="UPI QR" className="mx-auto h-48 w-48 rounded-xl bg-white p-2" />
+                      <div className="mt-2 text-xs text-muted-foreground">Pay <b className="text-foreground">₹{amount}</b> to UPI ID: <span className="font-mono text-foreground">{upi}</span></div>
+                    </>
+                  ) : (
+                    <div className="text-sm text-muted-foreground">Admin has not configured UPI yet.</div>
+                  )}
+                </div>
+              )}
+              {valid && (
+                <>
+                  <div className="mt-4 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-xs text-amber-300">
+                    After paying, go to your payment screenshot, find the exact transaction ID and paste it here. A false transaction ID may result in rejection.
+                  </div>
+                  <Field label="Transaction ID"><input className={inputCls} value={txn} onChange={(e) => setTxn(e.target.value)} /></Field>
+                  <button onClick={submit} disabled={busy} className="btn-premium mt-5 w-full disabled:cursor-not-allowed disabled:opacity-60">{busy ? "Processing…" : "Submit for approval"}</button>
+                </>
+              )}
             </>
           )}
         </Modal>
@@ -302,4 +346,3 @@ function Modal({ children, onClose }: { children: React.ReactNode; onClose: () =
     document.body,
   );
 }
-
