@@ -1363,14 +1363,15 @@ function WithdrawalsTab() {
   const visibleRows = rows
     .filter((w) => matchesSearch(q, [w.user_username, w.method, w.status], [w.created_at, w.completed_at]))
     .sort((a, b) => {
-      const priority = Number(userFlags[b.user_username]?.admin_tag === "most_success") - Number(userFlags[a.user_username]?.admin_tag === "most_success");
-      return priority || Number(a.status !== "pending") - Number(b.status !== "pending");
+      const status = Number(a.status !== "pending") - Number(b.status !== "pending");
+      if (status) return status;
+      return Number(userFlags[b.user_username]?.admin_tag === "most_success") - Number(userFlags[a.user_username]?.admin_tag === "most_success");
     });
 
   return (
     <div className="space-y-4">
       <SearchBox value={q} onChange={setQ} placeholder="Search username or date (e.g. 05/12/2026)" />
-      <div className="text-sm text-muted-foreground">{rows.length} requests · Most success and pending requests shown first</div>
+      <div className="text-sm text-muted-foreground">{rows.length} requests · Pending shown first, most success first within each group</div>
       <div className="grid gap-3 md:grid-cols-2">
         {visibleRows.map((w) => (
           <div key={w.id} className="glass rounded-2xl p-4">
