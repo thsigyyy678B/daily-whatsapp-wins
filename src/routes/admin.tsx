@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
 import { AdminReport } from "@/components/admin-report";
 import { supabase } from "@/lib/supabase";
+import { getWashoutCandidates } from "@/lib/washout";
 import { DriveMedia } from "@/components/drive-media";
 import { getSession } from "@/lib/session";
 import { isMissingFn, staffCreds } from "@/lib/secure";
@@ -43,12 +44,8 @@ const SUB_ADMIN_TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaign
 const MAX_SUB_ADMINS = 5;
 type Tab = (typeof TABS)[number];
 
-const INACTIVITY_DAYS = 5;
-
 async function purgeInactiveUsers(): Promise<number> {
   try {
-    const cutoff = new Date(Date.now() - INACTIVITY_DAYS * 24 * 60 * 60 * 1000).toISOString();
-
     await supabase
       .from("task_assignments")
       .update({ status: "rejected", reject_reason: "Task auto rejected — time over. Proof was not submitted within the specified time window." })
@@ -61,40 +58,24 @@ async function purgeInactiveUsers(): Promise<number> {
       .in("status", ["approved", "rejected"])
       .lt("assigned_at", new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString());
 
-    const { data: users, error: userErr } = await supabase
-      .from("app_users")
-      .select("*");
-    if (userErr || !users || users.length === 0) return 0;
-
-    const { data: assigns, error: assignErr } = await supabase
-      .from("task_assignments")
-      .select("user_username, assigned_at");
-    if (assignErr) return 0;
-
-    const lastTakenByUser = new Map<string, string>();
-    for (const a of assigns ?? []) {
-      const prev = lastTakenByUser.get(a.user_username);
-      if (!prev || new Date(a.assigned_at) > new Date(prev)) {
-        lastTakenByUser.set(a.user_username, a.assigned_at);
-      }
-    }
+    const toDelete = await getWashoutCandidates(
+      (from, to) => supabase.from("app_users")
+        .select("username,created_at,is_premium,premium_expires_at")
+        .order("username", { ascending: true })
+        .range(from, to),
+      (cutoff, from, to) => supabase.from("task_assignments")
+        .select("user_username")
+        .gte("assigned_at", cutoff)
+        .order("assigned_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, to),
+    );
 
     await supabase.from("app_users")
       .update({ is_premium: false, premium_expires_at: null })
       .eq("is_premium", true)
       .not("premium_expires_at", "is", null)
       .lt("premium_expires_at", new Date().toISOString());
-
-    const toDelete: string[] = [];
-    for (const u of users as any[]) {
-      if (isPremiumActive(u)) continue;
-      const lastTaken = lastTakenByUser.get(u.username);
-      if (lastTaken) {
-        if (new Date(lastTaken) < new Date(cutoff)) toDelete.push(u.username);
-      } else {
-        if (u.created_at && new Date(u.created_at) < new Date(cutoff)) toDelete.push(u.username);
-      }
-    }
 
     if (toDelete.length === 0) return 0;
 
