@@ -5,6 +5,7 @@ import { supabase } from "@/lib/supabase";
 import { getSession } from "@/lib/session";
 import { toast } from "sonner";
 import { Field, inputCls } from "./login";
+import { isPremiumActive } from "@/lib/limits";
 
 export const Route = createFileRoute("/profile")({
   head: () => ({
@@ -18,14 +19,14 @@ export const Route = createFileRoute("/profile")({
 
 function ProfilePage() {
   const nav = useNavigate();
-  const [me, setMe] = useState<{ username: string; name: string; district: string | null } | null>(null);
+  const [me, setMe] = useState<{ username: string; name: string; district: string | null; is_premium?: boolean; premium_expires_at?: string | null } | null>(null);
   const [district, setDistrict] = useState("");
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
     const s = getSession();
     if (!s || s.role !== "user") { nav({ to: "/login" }); return; }
-    const { data, error } = await supabase.from("app_users").select("username,name,district").eq("username", s.username).maybeSingle();
+    const { data, error } = await supabase.from("app_users").select("*").eq("username", s.username).maybeSingle();
     if (error) { toast.error("Could not load profile. Please try again."); return; }
     if (!data) { nav({ to: "/login" }); return; }
     setMe(data as any);
@@ -69,6 +70,12 @@ function ProfilePage() {
                 <div className="text-xs uppercase tracking-widest text-muted-foreground">DWC ID</div>
                 <div className="mt-1 font-mono font-bold tracking-widest text-primary">{me.username}</div>
               </div>
+              {isPremiumActive(me) && (
+                <div className="rounded-xl border border-primary/30 bg-primary/10 p-3 text-xs text-primary">
+                  <div className="font-bold">★ Premium Member</div>
+                  <div className="mt-1">{me.premium_expires_at ? `Valid until ${new Date(me.premium_expires_at).toLocaleDateString()}` : "Lifetime validity"}</div>
+                </div>
+              )}
               <Field label="District">
                 <input className={inputCls} maxLength={60} placeholder="e.g. Malappuram" value={district} onChange={(e) => setDistrict(e.target.value)} />
               </Field>
