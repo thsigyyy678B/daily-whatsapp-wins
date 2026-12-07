@@ -1,3 +1,4 @@
+
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
@@ -88,21 +89,20 @@ function SignupUser() {
   async function createAccount() {
     setBusy(true);
     try {
-      // Recheck maintenance mode immediately before account creation.
-      const { data: maintenanceSetting, error: maintenanceError } = await supabase
+      // Recheck registration and new-earner task access immediately before creation.
+      const { data: registrationSettings, error: maintenanceError } = await supabase
         .from("settings")
-        .select("value")
-        .eq("key", "maintenance_mode")
-        .maybeSingle();
+        .select("key,value")
+        .in("key", ["maintenance_mode", "new_users_free_only"]);
 
       if (maintenanceError) {
         toast.error("Could not verify registration availability. Please try again.");
         return;
       }
 
-      const isMaintenance =
-        maintenanceSetting?.value === true ||
-        maintenanceSetting?.value === "true";
+      const settingValue = (key: string) => registrationSettings?.find((r) => r.key === key)?.value;
+      const isMaintenance = settingValue("maintenance_mode") === true || settingValue("maintenance_mode") === "true";
+      const freeOnly = settingValue("new_users_free_only") === true || settingValue("new_users_free_only") === "true";
 
       if (isMaintenance) {
         setMaintenanceMode(true);
@@ -149,6 +149,7 @@ function SignupUser() {
       const referral_code = randomCode(5);
       const { error } = await supabase.from("app_users").insert({
         username: u, password: p, name, phone: phone.trim(), district: district.trim(), referral_code, referred_by,
+        can_sponsored: !freeOnly,
       });
 
       if (error) {
