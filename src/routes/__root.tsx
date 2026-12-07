@@ -14,6 +14,13 @@ import { Toaster } from "sonner";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
+import {
+  installChunkReloadHandler,
+  markChunkReloadComplete,
+  recoverFromChunkError,
+} from "../lib/chunk-reload";
+
+installChunkReloadHandler();
 
 function NotFoundComponent() {
   return (
@@ -25,7 +32,9 @@ function NotFoundComponent() {
           The page you're looking for doesn't exist.
         </p>
         <div className="mt-6">
-          <Link to="/" className="btn-premium">Back home</Link>
+          <Link to="/" className="btn-premium">
+            Back home
+          </Link>
         </div>
       </div>
     </div>
@@ -35,7 +44,9 @@ function NotFoundComponent() {
 function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
   const router = useRouter();
   useEffect(() => {
-    reportLovableError(error, { boundary: "tanstack_root_error_component" });
+    if (!recoverFromChunkError(error)) {
+      reportLovableError(error, { boundary: "tanstack_root_error_component" });
+    }
   }, [error]);
   return (
     <div className="flex min-h-screen items-center justify-center px-4">
@@ -44,9 +55,14 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
         <p className="mt-2 text-sm text-muted-foreground">{error.message}</p>
         <div className="mt-6 flex justify-center gap-2">
           <button
-            onClick={() => { router.invalidate(); reset(); }}
+            onClick={() => {
+              router.invalidate();
+              reset();
+            }}
             className="btn-premium"
-          >Try again</button>
+          >
+            Try again
+          </button>
         </div>
       </div>
     </div>
@@ -59,9 +75,16 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "Daily WhatsApp Challenge — Do tasks. Get paid." },
-      { name: "description", content: "Complete WhatsApp status tasks and earn cash rewards daily. Businesses run status ad campaigns with real reach." },
+      {
+        name: "description",
+        content:
+          "Complete WhatsApp status tasks and earn cash rewards daily. Businesses run status ad campaigns with real reach.",
+      },
       { property: "og:title", content: "Daily WhatsApp Challenge" },
-      { property: "og:description", content: "Do tasks. Post to WhatsApp status. Get paid instantly." },
+      {
+        property: "og:description",
+        content: "Do tasks. Post to WhatsApp status. Get paid instantly.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
@@ -69,7 +92,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { rel: "stylesheet", href: appCss },
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
-      { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Sora:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" },
+      {
+        rel: "stylesheet",
+        href: "https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Sora:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap",
+      },
       { rel: "icon", href: `${import.meta.env.BASE_URL}favicon.ico`, type: "image/x-icon" },
     ],
   }),
@@ -82,14 +108,20 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 function RootShell({ children }: { children: ReactNode }) {
   return (
     <html lang="en" className="dark">
-      <head><HeadContent /></head>
-      <body>{children}<Scripts /></body>
+      <head>
+        <HeadContent />
+      </head>
+      <body>
+        {children}
+        <Scripts />
+      </body>
     </html>
   );
 }
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  useEffect(() => markChunkReloadComplete(), []);
   return (
     <QueryClientProvider client={queryClient}>
       <Outlet />
@@ -97,3 +129,4 @@ function RootComponent() {
     </QueryClientProvider>
   );
 }
+
