@@ -1295,7 +1295,7 @@ function WithdrawalsTab() {
     setRows(data ?? []);
     const names = Array.from(new Set((data ?? []).map((w: any) => w.user_username)));
     if (names.length) {
-      const { data: users } = await supabase.from("app_users").select("username,name,admin_tag,is_premium,premium_expires_at").in("username", names);
+      const { data: users } = await supabase.from("app_users").select("username,name,phone,admin_tag,is_premium,premium_expires_at").in("username", names);
       const flags: Record<string, any> = {};
       (users ?? []).forEach((u: any) => { flags[u.username] = u; });
       setUserFlags(flags);
@@ -1361,6 +1361,7 @@ function WithdrawalsTab() {
                 <div className="font-display text-xl font-bold">₹{w.amount}</div>
                 <div className="text-sm font-semibold">{userFlags[w.user_username]?.name ?? "—"}</div>
                 <div className="text-xs font-mono text-primary">@{w.user_username}</div>
+                <div className="text-xs text-muted-foreground">📞 {String(userFlags[w.user_username]?.phone ?? "").trim() || "Not added"}</div>
                 {userFlags[w.user_username]?.admin_tag === "most_success" && <div className="mt-1 text-[11px] font-semibold text-primary">★ Most success · Priority</div>}
               </div>
               <span className={`text-xs uppercase font-semibold ${w.status === "done" || w.status === "refunded" ? "text-primary" : "text-amber-400"}`}>{w.status}</span>
