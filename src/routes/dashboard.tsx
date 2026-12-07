@@ -12,6 +12,7 @@ import { Download, Eye, Wallet, MessageCircle, Wrench } from "lucide-react";
 import { DriveMedia } from "@/components/drive-media";
 import { driveToDownload } from "@/lib/supabase";
 import { isCommissionSalePackage } from "@/lib/commission-sale";
+import { isPremiumActive } from "@/lib/limits";
 
 export const Route = createFileRoute("/dashboard")({
   head: () => ({
@@ -198,9 +199,10 @@ function Dashboard() {
 
   const freeLimitReached = freeTakenLast24h >= maxFree;
 
-  // Split tasks into Commission Sale category vs Standard Available Tasks
-  const commissionTasks = tasks.filter((t) => Boolean(t.commission_sale));
-  const regularTasks = tasks.filter((t) => !t.commission_sale);
+  // Free-only earners keep existing assignments but do not see new sponsored opportunities.
+  const sponsoredAllowed = me?.can_sponsored !== false;
+  const commissionTasks = sponsoredAllowed ? tasks.filter((t) => Boolean(t.commission_sale)) : [];
+  const regularTasks = tasks.filter((t) => !t.commission_sale && (sponsoredAllowed || t.type === "free"));
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -215,8 +217,10 @@ function Dashboard() {
               Welcome back
             </div>
             <div className="text-xl font-bold">{me?.name || me?.username}</div>
-            {(me as any)?.is_premium && (
-              <div className="mt-1 inline-block rounded-full border border-primary/50 bg-primary/15 px-3 py-0.5 text-[0.7rem] font-bold uppercase tracking-widest text-primary">★ Premium user</div>
+            {isPremiumActive(me) && (
+              <div className="mt-1 inline-block rounded-full border border-primary/50 bg-primary/15 px-3 py-0.5 text-[0.7rem] font-bold uppercase tracking-widest text-primary">
+                ★ Premium user{me?.premium_expires_at ? ` · Until ${new Date(me.premium_expires_at).toLocaleDateString()}` : " · Lifetime"}
+              </div>
             )}
             <div className="text-xs text-muted-foreground">
               User ID: <span className="font-mono text-primary">{me?.username}</span>
@@ -241,6 +245,18 @@ function Dashboard() {
           </div>
         </div>
 
+        {me?.admin_tag === "most_success" && (
+          <div className="mb-6 rounded-2xl border border-primary/40 bg-primary/10 p-4">
+            <div className="font-display text-sm font-bold text-primary">⭐ Star Performer — you're doing well!</div>
+            <p className="mt-1 text-xs text-muted-foreground">Your task quality is top-notch. Keep posting clear status proofs and maintaining your excellent work.</p>
+          </div>
+        )}
+        {me?.admin_tag === "most_fail" && (
+          <div className="mb-6 rounded-2xl border border-amber-400/40 bg-amber-400/10 p-4">
+            <div className="font-display text-sm font-bold text-amber-300">Quality reminder — you can improve</div>
+            <p className="mt-1 text-xs text-muted-foreground">Use a clear public Drive link, reach the required views, and submit your screenshot between 18–24 hours to improve approvals.</p>
+          </div>
+        )}
         {/* Maintenance notice: existing tasks and wallet remain accessible */}
         {maintenanceMode && (
           <div className="mb-6 flex items-start gap-3 rounded-2xl border border-amber-400/30 bg-amber-400/10 p-4">
@@ -363,6 +379,7 @@ function Dashboard() {
         )}
 
         {/* COMMISSION SALE CATEGORY */}
+        {sponsoredAllowed && (
         <section className="mb-10">
           <SectionTitle
             title="Commission Sale"
@@ -381,6 +398,7 @@ function Dashboard() {
                 needDistrict={!String(me?.district ?? "").trim()}
                 takenCount={takers[t.id] || 0}
                 maintenanceMode={maintenanceMode}
+                paused={me?.is_paused === true}
                 onDone={load}
               />
             ))}
@@ -396,6 +414,7 @@ function Dashboard() {
             </div>
           )}
         </section>
+        )}
 
         {/* AVAILABLE STANDARD TASKS */}
         <section>
@@ -416,6 +435,7 @@ function Dashboard() {
                 needDistrict={!String(me?.district ?? "").trim()}
                 takenCount={takers[t.id] || 0}
                 maintenanceMode={maintenanceMode}
+                paused={me?.is_paused === true}
                 onDone={load}
               />
             ))}
@@ -581,6 +601,7 @@ function TaskCard({
   needDistrict,
   takenCount,
   maintenanceMode,
+  paused,
   onDone,
 }: {
   task: Task;
@@ -591,6 +612,7 @@ function TaskCard({
   needDistrict: boolean;
   takenCount: number;
   maintenanceMode: boolean;
+  paused: boolean;
   onDone: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -602,6 +624,11 @@ function TaskCard({
   const full = hasCapacity && takenCount >= task.max_takers;
 
   async function take() {
+    if (paused) {
+      toast.error("New tasks are unavailable right now.");
+      setOpen(false);
+      return;
+    }
     if (needDistrict) {
       toast.error("Go to the Profile tab and add your district to take tasks.");
       setOpen(false);
@@ -654,6 +681,28 @@ function TaskCard({
 
       if (!s || s.role !== "user") {
         toast.error("Please log in again.");
+        return;
+      }
+
+      const { data: currentAccess, error: accessError } = await supabase
+        .from("app_users")
+        .select("is_paused,can_sponsored")
+        .eq("username", s.username)
+        .maybeSingle();
+      if (accessError || !currentAccess) {
+        toast.error("Could not verify your task access. Please try again.");
+        return;
+      }
+      if (currentAccess.is_paused === true) {
+        toast.error("New tasks are unavailable right now.");
+        setOpen(false);
+        onDone();
+        return;
+      }
+      if (task.type === "paid" && currentAccess.can_sponsored === false) {
+        toast.error("Sponsored task access is not enabled for your account.");
+        setOpen(false);
+        onDone();
         return;
       }
 
@@ -786,11 +835,13 @@ function TaskCard({
           </div>
         ) : (
           <button
-            disabled={maintenanceMode || (task.type === "free" && freeLimitReached) || full}
+            disabled={paused || maintenanceMode || (task.type === "free" && freeLimitReached) || full}
             onClick={() => setOpen(true)}
-            className="btn-premium mt-4 w-full text-sm"
+            className="btn-premium mt-4 w-full text-sm disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {maintenanceMode
+            {paused
+              ? "New tasks are unavailable right now"
+              : maintenanceMode
               ? "Temporarily Unavailable"
               : full
               ? "Task fully occupied"
@@ -838,10 +889,12 @@ function TaskCard({
 
             <button
               onClick={take}
-              disabled={loading || maintenanceMode || (task.type === "paid" && wallet < (Number(task.unlock_amount) || 0))}
-              className="btn-premium w-full"
+              disabled={paused || loading || maintenanceMode || (task.type === "paid" && wallet < (Number(task.unlock_amount) || 0))}
+              className="btn-premium w-full disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {maintenanceMode
+              {paused
+                ? "New tasks are unavailable right now"
+                : maintenanceMode
                 ? "Temporarily Unavailable"
                 : loading
                 ? "Assigning..."
@@ -990,4 +1043,5 @@ function Modal({
     document.body
   );
 }
+
 
