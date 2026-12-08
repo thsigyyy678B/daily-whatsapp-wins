@@ -683,6 +683,7 @@ function TasksTab() {
     payout: "",
     unlock_amount: "",
     max_takers: "",
+    ends_on: "",
     commission_sale: false,
     commission_phone: "",
     commission_percent: "",
@@ -711,6 +712,7 @@ function TasksTab() {
       commission_sale: Boolean(f.commission_sale),
       commission_phone: f.commission_sale ? f.commission_phone.trim() : null,
       commission_percent: f.commission_sale ? Number(f.commission_percent) || 0 : null,
+      ...(f.ends_on ? { ends_at: new Date(`${f.ends_on}T23:59:59`).toISOString() } : {}),
     });
     if (error) toast.error(error.message);
     else {
@@ -722,6 +724,7 @@ function TasksTab() {
         payout: "",
         unlock_amount: "",
         max_takers: "",
+        ends_on: "",
         commission_sale: false,
         commission_phone: "",
         commission_percent: "",
@@ -792,6 +795,7 @@ function TasksTab() {
           <Field label="Payout (₹)"><input type="number" className={inputCls} value={f.payout} onChange={(e) => setF({ ...f, payout: e.target.value })} /></Field>
           {type === "paid" && <Field label="Unlock amount (₹)"><input type="number" className={inputCls} value={f.unlock_amount} onChange={(e) => setF({ ...f, unlock_amount: e.target.value })} /></Field>}
           <Field label="Max takers (0 = unlimited)"><input type="number" className={inputCls} value={f.max_takers} onChange={(e) => setF({ ...f, max_takers: e.target.value })} /></Field>
+          <Field label="End date (optional — no new takers after this day)"><input type="date" className={inputCls} value={f.ends_on} onChange={(e) => setF({ ...f, ends_on: e.target.value })} /></Field>
         </div>
 
         <div className="mt-4 rounded-2xl border border-border/50 bg-background/30 p-4">
@@ -844,6 +848,7 @@ function TasksTab() {
                 <button onClick={() => setDeleteTarget(t)} className="text-destructive-foreground/80"><Trash2 className="h-4 w-4" /></button>
               </div>
               <div className="mt-2 text-xs text-muted-foreground">₹{t.payout} · {t.required_views}+ views{t.type === "paid" && ` · unlock ₹${t.unlock_amount}`}</div>
+              {t.ends_at && <div className={`mt-1 text-xs font-semibold ${new Date(t.ends_at).getTime() <= Date.now() ? "text-rose-400" : "text-primary"}`}>{new Date(t.ends_at).getTime() <= Date.now() ? "Ended" : "Ends"} {new Date(t.ends_at).toLocaleDateString()}</div>}
 
               {t.commission_sale && (
                 <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-[11px] font-medium text-primary">
