@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
 import { AdminReport } from "@/components/admin-report";
 import { supabase } from "@/lib/supabase";
+import { BACKUP_HOLD_MS, getWashoutCandidates } from "@/lib/washout";
 import { DriveMedia } from "@/components/drive-media";
 import { getSession } from "@/lib/session";
 import { isMissingFn, staffCreds } from "@/lib/secure";
@@ -38,12 +39,12 @@ export const Route = createFileRoute("/admin")({
   component: Admin,
 });
 
-const TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaigns", "Withdrawals", "Wallet Approvals", "Report", "Sub Admin", "Settings"] as const;
+const TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaigns", "Withdrawals", "Wallet Approvals", "Report", "Backup", "Sub Admin", "Settings"] as const;
 const SUB_ADMIN_TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaigns", "Withdrawals", "Wallet Approvals"] as const;
 const MAX_SUB_ADMINS = 5;
 type Tab = (typeof TABS)[number];
 
-async function runAdminMaintenance(): Promise<void> {
+async function purgeInactiveUsers(): Promise<number> {
   try {
     await supabase
       .from("task_assignments")
@@ -57,13 +58,50 @@ async function runAdminMaintenance(): Promise<void> {
       .in("status", ["approved", "rejected"])
       .lt("assigned_at", new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString());
 
+    const toDelete = await getWashoutCandidates(
+      (from, to) => supabase.from("app_users")
+        .select("username,created_at,is_premium,premium_expires_at,washed_out_at,recovered_at")
+        .order("username", { ascending: true })
+        .range(from, to),
+      (cutoff, from, to) => supabase.from("task_assignments")
+        .select("user_username")
+        .gte("assigned_at", cutoff)
+        .order("assigned_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, to),
+    );
+
     await supabase.from("app_users")
       .update({ is_premium: false, premium_expires_at: null })
       .eq("is_premium", true)
       .not("premium_expires_at", "is", null)
       .lt("premium_expires_at", new Date().toISOString());
+
+    // Washout first moves accounts to Backup; nothing is deleted for 48 hours.
+    if (toDelete.length > 0) {
+      const { error: holdErr } = await supabase.from("app_users")
+        .update({ washed_out_at: new Date().toISOString() })
+        .in("username", toDelete)
+        .is("washed_out_at", null);
+      if (holdErr) return 0;
+    }
+
+    const { data: expired, error: expErr } = await supabase.from("app_users")
+      .select("username")
+      .not("washed_out_at", "is", null)
+      .lt("washed_out_at", new Date(Date.now() - BACKUP_HOLD_MS).toISOString());
+    if (expErr || !expired || expired.length === 0) return 0;
+    const toPurge = expired.map((r: any) => String(r.username));
+
+    await supabase.from("task_assignments").delete().in("user_username", toPurge);
+    await supabase.from("wallet_history").delete().in("user_username", toPurge);
+    await supabase.from("withdrawals").delete().in("user_username", toPurge);
+    const { error: delErr } = await supabase.from("app_users").delete().in("username", toPurge).not("washed_out_at", "is", null);
+    if (delErr) return 0;
+
+    return toPurge.length;
   } catch {
-    // Keep admin maintenance non-blocking if a cleanup query fails.
+    return 0;
   }
 }
 
@@ -114,7 +152,7 @@ function Admin() {
       return;
     }
     setReady(true);
-    runAdminMaintenance().then(() => refreshCounts());
+    purgeInactiveUsers().then(() => refreshCounts());
     const onBizChange = () => refreshCounts();
     window.addEventListener(BUSINESS_COUNT_CHANGED_EVENT, onBizChange);
     return () => window.removeEventListener(BUSINESS_COUNT_CHANGED_EVENT, onBizChange);
@@ -210,6 +248,7 @@ function Admin() {
           {tab === "Withdrawals" && <WithdrawalsTab />}
           {tab === "Wallet Approvals" && <WalletApprovalsTab />}
           {tab === "Report" && <AdminReport />}
+          {tab === "Backup" && <BackupTab onUsersChanged={refreshCounts} />}
           {tab === "Sub Admin" && <SubAdminTab />}
           {tab === "Settings" && <SettingsTab />}
         </div>
@@ -281,6 +320,87 @@ function AdminFilterChips({ value, onChange }: { value: AdminFilter; onChange: (
   );
 }
 
+function BackupTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
+  const [rows, setRows] = useState<any[] | null>(null);
+  const [lastTask, setLastTask] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const { data, error } = await supabase.from("app_users")
+      .select("username,name,phone,wallet,tasks_done,created_at,washed_out_at")
+      .not("washed_out_at", "is", null)
+      .order("washed_out_at", { ascending: true });
+    if (error) { toast.error(error.message); setRows([]); return; }
+    const list = data ?? [];
+    setRows(list);
+    const names = list.map((r: any) => String(r.username));
+    const latest: Record<string, string> = {};
+    for (let i = 0; i < names.length; i += 100) {
+      const { data: tasks } = await supabase.from("task_assignments")
+        .select("user_username,assigned_at")
+        .in("user_username", names.slice(i, i + 100))
+        .order("assigned_at", { ascending: false })
+        .limit(1000);
+      for (const t of tasks ?? []) {
+        const u = String((t as any).user_username);
+        if (!latest[u]) latest[u] = String((t as any).assigned_at);
+      }
+    }
+    setLastTask(latest);
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  async function recover(username: string) {
+    setBusy(username);
+    const { error } = await supabase.from("app_users")
+      .update({ washed_out_at: null, recovered_at: new Date().toISOString() })
+      .eq("username", username);
+    setBusy(null);
+    if (error) { toast.error(error.message); return; }
+    toast.success(`@${username} recovered`);
+    await load();
+    onUsersChanged?.();
+  }
+
+  if (rows === null) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-muted-foreground">Washed-out accounts stay here for 48 hours before permanent deletion. Recover brings the account back with the same wallet and tasks.</p>
+      {rows.length === 0 && <p className="text-sm text-muted-foreground">No accounts in backup.</p>}
+      {rows.map((u) => {
+        const deleteAt = Date.parse(u.washed_out_at) + BACKUP_HOLD_MS;
+        const hoursLeft = Math.max(0, Math.ceil((deleteAt - Date.now()) / 3600000));
+        const last = lastTask[u.username];
+        return (
+          <div key={u.username} className="rounded-2xl border border-border bg-background/40 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="font-semibold">{u.name || "—"} <span className="text-muted-foreground">@{u.username}</span></div>
+                <div className="text-xs text-muted-foreground">📞 {u.phone || "Not added"}</div>
+              </div>
+              <button
+                onClick={() => recover(u.username)}
+                disabled={busy === u.username}
+                className="shrink-0 rounded-full bg-primary px-4 py-1.5 text-sm font-semibold text-primary-foreground disabled:opacity-60"
+              >
+                {busy === u.username ? "Recovering…" : "Recover"}
+              </button>
+            </div>
+            <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
+              <div>Wallet balance: <b className="text-primary">₹{Number(u.wallet ?? 0).toLocaleString("en-IN")}</b></div>
+              <div>Tasks done: <b>{u.tasks_done ?? 0}</b></div>
+              <div>Last task taken: <b>{last ? new Date(last).toLocaleString() : "No task found"}</b></div>
+              <div>Registered: <b>{u.created_at ? new Date(u.created_at).toLocaleDateString() : "—"}</b></div>
+              <div>Washed out: <b>{new Date(u.washed_out_at).toLocaleString()}</b></div>
+              <div>Permanent delete in: <b className="text-destructive">{hoursLeft} h</b></div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
   const [rows, setRows] = useState<any[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
@@ -299,7 +419,7 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
       .lt("premium_expires_at", new Date().toISOString());
     const { data, error } = await supabase.from("app_users").select("*").order("created_at", { ascending: false });
     if (error) toast.error(error.message);
-    else setRows(data ?? []);
+    else setRows((data ?? []).filter((r: any) => !r.washed_out_at));
   }, []);
   useEffect(() => { load(); }, [load]);
 
@@ -1710,4 +1830,3 @@ function SubAdminTab() {
     </div>
   );
 }
-
