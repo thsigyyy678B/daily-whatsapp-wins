@@ -37,6 +37,7 @@ type Task = {
   payout: number;
   unlock_amount: number;
   max_takers: number;
+  ends_at?: string | null;
   commission_sale?: boolean;
   commission_phone?: string | null;
   commission_percent?: number | null;
@@ -622,8 +623,14 @@ function TaskCard({
   const assign = myAssigns.find((a) => a.task_id === task.id);
   const hasCapacity = (task.max_takers || 0) > 0;
   const full = hasCapacity && takenCount >= task.max_takers;
+  const ended = Boolean(task.ends_at) && new Date(task.ends_at as string).getTime() <= Date.now();
 
   async function take() {
+    if (ended) {
+      toast.error("This task has ended.");
+      setOpen(false);
+      return;
+    }
     if (paused) {
       toast.error("New tasks are unavailable right now.");
       setOpen(false);
@@ -835,11 +842,13 @@ function TaskCard({
           </div>
         ) : (
           <button
-            disabled={paused || maintenanceMode || (task.type === "free" && freeLimitReached) || full}
+            disabled={paused || maintenanceMode || (task.type === "free" && freeLimitReached) || full || ended}
             onClick={() => setOpen(true)}
             className="btn-premium mt-4 w-full text-sm disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {paused
+            {ended
+              ? "Task ended"
+              : paused
               ? "New tasks are unavailable right now"
               : maintenanceMode
               ? "Temporarily Unavailable"
