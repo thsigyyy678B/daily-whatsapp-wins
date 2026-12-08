@@ -16,6 +16,11 @@ import {
 } from "lucide-react";
 import { PageShell, Field, inputCls, Spinner } from "@/components/ui-kit";
 
+async function isWashedOut(username: string): Promise<boolean> {
+  const { data, error } = await supabase.from("app_users").select("washed_out_at").eq("username", username).maybeSingle();
+  return !error && !!(data as any)?.washed_out_at;
+}
+
 export const Route = createFileRoute("/login")({
   head: () => ({
     meta: [
@@ -73,6 +78,7 @@ function Login() {
 
       if (!roleErr) {
         if (role === "user") {
+          if (await isWashedOut(username)) { toast.error("This account was washed out for inactivity. Contact admin."); return; }
           setSession({ role: "user", username });
           toast.success("Logged in");
           nav({ to: "/dashboard" });
@@ -88,6 +94,7 @@ function Login() {
         // Fallback until the SQL function is installed.
         const { data: u } = await supabase.from("app_users").select("username,password").eq("username", username).maybeSingle();
         if (u && u.password === password) {
+          if (await isWashedOut(username)) { toast.error("This account was washed out for inactivity. Contact admin."); return; }
           setSession({ role: "user", username });
           toast.success("Logged in");
           nav({ to: "/dashboard" });
@@ -266,4 +273,5 @@ function Login() {
 }
 
 export { inputCls, Field } from "@/components/ui-kit";
+
 
