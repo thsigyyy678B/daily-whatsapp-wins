@@ -5,7 +5,6 @@ import { useCallback, useEffect, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
 import { AdminReport } from "@/components/admin-report";
 import { supabase } from "@/lib/supabase";
-import { getWashoutCandidates } from "@/lib/washout";
 import { DriveMedia } from "@/components/drive-media";
 import { getSession } from "@/lib/session";
 import { isMissingFn, staffCreds } from "@/lib/secure";
@@ -44,7 +43,7 @@ const SUB_ADMIN_TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaign
 const MAX_SUB_ADMINS = 5;
 type Tab = (typeof TABS)[number];
 
-async function purgeInactiveUsers(): Promise<number> {
+async function runAdminMaintenance(): Promise<void> {
   try {
     await supabase
       .from("task_assignments")
@@ -58,36 +57,13 @@ async function purgeInactiveUsers(): Promise<number> {
       .in("status", ["approved", "rejected"])
       .lt("assigned_at", new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString());
 
-    const toDelete = await getWashoutCandidates(
-      (from, to) => supabase.from("app_users")
-        .select("username,created_at,is_premium,premium_expires_at")
-        .order("username", { ascending: true })
-        .range(from, to),
-      (cutoff, from, to) => supabase.from("task_assignments")
-        .select("user_username")
-        .gte("assigned_at", cutoff)
-        .order("assigned_at", { ascending: false })
-        .order("id", { ascending: true })
-        .range(from, to),
-    );
-
     await supabase.from("app_users")
       .update({ is_premium: false, premium_expires_at: null })
       .eq("is_premium", true)
       .not("premium_expires_at", "is", null)
       .lt("premium_expires_at", new Date().toISOString());
-
-    if (toDelete.length === 0) return 0;
-
-    await supabase.from("task_assignments").delete().in("user_username", toDelete);
-    await supabase.from("wallet_history").delete().in("user_username", toDelete);
-    await supabase.from("withdrawals").delete().in("user_username", toDelete);
-    const { error: delErr } = await supabase.from("app_users").delete().in("username", toDelete);
-    if (delErr) return 0;
-
-    return toDelete.length;
   } catch {
-    return 0;
+    // Keep admin maintenance non-blocking if a cleanup query fails.
   }
 }
 
@@ -138,7 +114,7 @@ function Admin() {
       return;
     }
     setReady(true);
-    purgeInactiveUsers().then(() => refreshCounts());
+    runAdminMaintenance().then(() => refreshCounts());
     const onBizChange = () => refreshCounts();
     window.addEventListener(BUSINESS_COUNT_CHANGED_EVENT, onBizChange);
     return () => window.removeEventListener(BUSINESS_COUNT_CHANGED_EVENT, onBizChange);
