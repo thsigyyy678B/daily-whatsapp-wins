@@ -13,6 +13,8 @@ import { DriveMedia } from "@/components/drive-media";
 import { driveToDownload } from "@/lib/supabase";
 import { isCommissionSalePackage } from "@/lib/commission-sale";
 import { isPremiumActive } from "@/lib/limits";
+import { SaveMoneyPanel } from "@/components/save-money-panel";
+import { canSeeTask, smcAccess, type SmcCriterion } from "@/lib/save-money";
 import { isSponsoredActive, SPONSORED_UNLOCK_SETTING, sponsoredUnlockMinimum } from "@/lib/sponsored-access";
 
 export const Route = createFileRoute("/dashboard")({
@@ -39,6 +41,7 @@ type Task = {
   unlock_amount: number;
   max_takers: number;
   ends_at?: string | null;
+  district?: string | null;
   commission_sale?: boolean;
   commission_phone?: string | null;
   commission_percent?: number | null;
@@ -83,6 +86,7 @@ function Dashboard() {
   const [unlockMinimum, setUnlockMinimum] = useState<number | null>(null);
   const [accessNow, setAccessNow] = useState(Date.now());
   const [agreeBusy, setAgreeBusy] = useState(false);
+  const [smcCriteria, setSmcCriteria] = useState<SmcCriterion[]>([]);
 
   const [commissionListings, setCommissionListings] = useState<CommissionListing[]>([]);
 
@@ -94,11 +98,22 @@ function Dashboard() {
       return;
     }
 
-    const { data: u } = await supabase
+    let { data: u } = await supabase
       .from("app_users")
       .select("*")
       .eq("username", s.username)
       .maybeSingle();
+
+    // Save Money Club members: check level progress, then reload for any new unlocks.
+    if ((u as any)?.save_money === true) {
+      const { error: evalError } = await supabase.rpc("dwc_smc_evaluate", { p_username: s.username });
+      if (!evalError) {
+        const { data: fresh } = await supabase.from("app_users").select("*").eq("username", s.username).maybeSingle();
+        if (fresh) u = fresh;
+      }
+      const { data: crit } = await supabase.from("smc_criteria").select("*").order("position").order("created_at");
+      setSmcCriteria((crit ?? []) as SmcCriterion[]);
+    }
 
     setMe(u);
 
@@ -227,9 +242,13 @@ function Dashboard() {
   const freeLimitReached = freeTakenLast24h >= maxFree;
 
   // Free-only earners keep existing assignments but do not see new sponsored opportunities.
-  const sponsoredAllowed = isSponsoredActive(me, accessNow);
-  const commissionTasks = sponsoredAllowed ? tasks.filter((t) => Boolean(t.commission_sale)) : [];
-  const regularTasks = tasks.filter((t) => !t.commission_sale && (sponsoredAllowed || t.type === "free"));
+  const access = smcAccess(me, smcCriteria);
+  const sponsoredAllowed = isSponsoredActive(me, accessNow) && (me?.save_money !== true || access.sponsored);
+  const visibleTasks = tasks.filter((t) => canSeeTask(t, me, access));
+  const commissionTasks = sponsoredAllowed ? visibleTasks.filter((t) => Boolean(t.commission_sale)) : [];
+  const regularTasks = visibleTasks.filter((t) => !t.commission_sale && (sponsoredAllowed || t.type === "free"));
+  const freeLocked = me?.save_money === true && !access.free;
+  const approvedOf = (type: string) => mine.filter((a: any) => a.status === "approved" && a.task?.type === type).length;
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -317,6 +336,10 @@ function Dashboard() {
             <span>Go to the Profile tab and add your district. You need to add your district to take tasks.</span>
             <Link to="/profile" className="btn-premium shrink-0 text-xs">Add district</Link>
           </div>
+        )}
+
+        {me?.save_money === true && (
+          <SaveMoneyPanel me={me} criteria={smcCriteria} approvedFree={approvedOf("free")} approvedSponsored={approvedOf("paid")} onChanged={load} />
         )}
 
         {/* Rolling 24-hour limit status banner */}
@@ -457,7 +480,7 @@ function Dashboard() {
 
         {!sponsoredAllowed && me && <div className="mb-6 rounded-3xl border border-primary/30 bg-primary/10 p-5">
           <h2 className="font-display text-xl font-bold">Sponsored Tasks {me.sponsored_expires_at && Date.parse(me.sponsored_expires_at) <= accessNow ? "Expired" : "Locked"}</h2>
-          <p className="mt-2 text-sm text-muted-foreground">{unlockMinimum !== null ? `Top up ₹${unlockMinimum.toLocaleString("en-IN")} or more in a single payment. Sponsored access unlocks once admin approves it.` : "Contact admin to enable sponsored access."}</p>
+          <p className="mt-2 text-sm text-muted-foreground">{me.save_money === true && !access.sponsored ? "Complete your Save Money Club levels above to unlock sponsored tasks." : unlockMinimum !== null ? `Top up ₹${unlockMinimum.toLocaleString("en-IN")} or more in a single payment. Sponsored access unlocks once admin approves it.` : "Contact admin to enable sponsored access."}</p>
           <Link to="/wallet" className="btn-ghost-emerald mt-4 text-sm">Go to Wallet</Link>
         </div>}
 
@@ -468,6 +491,9 @@ function Dashboard() {
             subtitle={taskType === "free" ? "Put to WhatsApp status, verify views, get paid" : "Unlock with your wallet, follow the rules and submit proof"}
           />
 
+          {taskType === "free" && freeLocked && (
+            <div className="mb-4 rounded-2xl border border-primary/30 bg-primary/10 p-4 text-sm">Free tasks are locked. Complete your Save Money Club levels above to unlock them.</div>
+          )}
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {regularTasks.filter((t) => t.type === taskType).map((t) => (
               <TaskCard
@@ -486,7 +512,7 @@ function Dashboard() {
             ))}
           </div>
 
-          {regularTasks.filter((t) => t.type === taskType).length === 0 && (
+          {!(taskType === "free" && freeLocked) && regularTasks.filter((t) => t.type === taskType).length === 0 && (
             <div className="glass rounded-3xl p-12 text-center text-muted-foreground">
               No {taskType === "free" ? "free" : "sponsored"} tasks available right now. Check back soon.
             </div>
@@ -1096,7 +1122,6 @@ function Modal({
     document.body
   );
 }
-
 
 
 
