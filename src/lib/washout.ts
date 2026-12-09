@@ -3,6 +3,10 @@ import { isPremiumActive } from "@/lib/limits";
 const PAGE_SIZE = 500;
 const INACTIVITY_MS = 5 * 24 * 60 * 60 * 1000;
 
+export function isCleanupDue(lastRun: number, now = Date.now()): boolean {
+  return !Number.isFinite(lastRun) || lastRun <= 0 || now < lastRun || now - lastRun >= 10 * 60 * 60 * 1000;
+}
+
 type Earner = {
   username: string;
   created_at: string | null;
@@ -51,3 +55,4 @@ export async function getWashoutCandidates(
 }
 
 export const BACKUP_HOLD_MS = 48 * 60 * 60 * 1000;
+
