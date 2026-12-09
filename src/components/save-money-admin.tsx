@@ -148,7 +148,7 @@ export function SaveMoneyTab() {
 
   return (
     <div className="space-y-6">
-      {setupError && <div className="rounded-2xl border border-amber-400/40 bg-amber-400/10 p-4 text-sm">Save Money Club is not set up yet. Run the Save Money SQL update in Supabase first.</div>}
+      {setupError && <div className="rounded-2xl border border-amber-400/40 bg-amber-400/10 p-4 text-sm">Save Money Club is not set up yet.</div>}
 
       <div className="glass rounded-2xl p-5">
         <h3 className="font-display text-lg font-bold">{editId ? "Edit level" : "Add unlock criteria"} <span className="text-sm font-normal text-muted-foreground">({rows.length}/{MAX_SMC_CRITERIA})</span></h3>
@@ -288,3 +288,4 @@ export function SaveMoneyCommissions() {
     </div>
   );
 }
+
