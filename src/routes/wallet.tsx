@@ -315,7 +315,7 @@ function HistoryBtn({ username, name, district }: { username: string; name?: str
           <div className="mt-4 max-h-96 space-y-2 overflow-y-auto">
             {rows.map((r) => (
               <div key={r.id} className="flex justify-between rounded-xl bg-background/40 p-3 text-sm">
-                <div><div>{r.type === "admin_credit" || r.type === "bonus" ? "Admin credited" : r.type}</div><div className="text-xs text-muted-foreground">{r.note}</div></div>
+                <div><div>{r.type === "admin_credit" || r.type === "bonus" ? "Admin credited" : r.type === "smc_bonus" ? "Save Money bonus" : r.type}</div><div className="text-xs text-muted-foreground">{r.note}</div></div>
                 <div className={r.amount >= 0 ? "text-primary" : "text-destructive-foreground/80"}>{r.amount >= 0 ? "+" : ""}₹{r.amount}</div>
               </div>
             ))}
