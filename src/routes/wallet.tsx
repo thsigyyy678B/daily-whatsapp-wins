@@ -5,6 +5,7 @@ import { SiteHeader } from "@/components/site-header";
 import { supabase } from "@/lib/supabase";
 import { getSession } from "@/lib/session";
 import { isMissingFn } from "@/lib/secure";
+import { SPONSORED_UNLOCK_SETTING, sponsoredUnlockMinimum } from "@/lib/sponsored-access";
 import { toast } from "sonner";
 import { Field, inputCls } from "./login";
 import { Gift, MessageCircle, Share2, Wallet } from "lucide-react";
@@ -30,17 +31,19 @@ function WalletPage() {
   const [earned, setEarned] = useState(0);
   const [upi, setUpi] = useState("");
   const [adminWhatsApp, setAdminWhatsApp] = useState("");
+  const [unlockMinimum, setUnlockMinimum] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     const s = getSession();
     if (!s || s.role !== "user") { nav({ to: "/login" }); return; }
     const [{ data: u }, { data: settings }, { data: hist }] = await Promise.all([
       supabase.from("app_users").select("*").eq("username", s.username).maybeSingle(),
-      supabase.from("settings").select("key,value").in("key", ["referral_percent", "upi_id", "admin_whatsapp_number"]),
+      supabase.from("settings").select("key,value").in("key", ["referral_percent", "upi_id", "admin_whatsapp_number", SPONSORED_UNLOCK_SETTING]),
       supabase.from("wallet_history").select("amount").eq("user_username", s.username),
     ]);
     setMe(u);
     setEarned((hist ?? []).reduce((t: number, r: any) => t + (Number(r.amount) > 0 ? Number(r.amount) : 0), 0));
+    setUnlockMinimum(sponsoredUnlockMinimum(settings?.find((r) => r.key === SPONSORED_UNLOCK_SETTING)?.value));
     settings?.forEach((r) => {
       if (r.key === "referral_percent") setRefPct(Number(r.value));
       if (r.key === "upi_id") setUpi(String(r.value ?? ""));
@@ -70,7 +73,7 @@ function WalletPage() {
           </div>
           <div className="mt-6 flex flex-wrap justify-center gap-2">
             <ReferralBtn code={me.referral_code} pct={refPct} />
-            <TopupBtn me={me} upi={upi} whatsapp={adminWhatsApp} />
+            <TopupBtn me={me} upi={upi} whatsapp={adminWhatsApp} unlockMinimum={unlockMinimum} />
             <WithdrawBtn me={me} onDone={load} />
             <HistoryBtn username={me.username} name={me.name} district={me.district} />
           </div>
@@ -200,7 +203,7 @@ function WithdrawBtn({ me, onDone }: any) {
   );
 }
 
-function TopupBtn({ me, upi, whatsapp }: { me: any; upi: string; whatsapp: string }) {
+function TopupBtn({ me, upi, whatsapp, unlockMinimum }: { me: any; upi: string; whatsapp: string; unlockMinimum: number | null }) {
   const [open, setOpen] = useState(false);
   const [amt, setAmt] = useState<number | null>(null);
   const [txn, setTxn] = useState("");
@@ -254,8 +257,13 @@ function TopupBtn({ me, upi, whatsapp }: { me: any; upi: string; whatsapp: strin
           ) : (
             <>
               <h3 className="font-display text-xl font-bold">Top up wallet</h3>
+              {unlockMinimum !== null && <div className="mt-3 rounded-2xl border border-primary/30 bg-primary/10 p-4 text-sm">
+                <b className="text-primary">Unlock Sponsored Tasks</b>
+                <p className="mt-1">Top up ₹{unlockMinimum.toLocaleString("en-IN")} or more in one payment. Access unlocks after admin approves your payment; each task still uses its own wallet unlock fee.</p>
+                {me.sponsored_expires_at && Date.parse(me.sponsored_expires_at) <= Date.now() && <p className="mt-2 text-xs">Your sponsored access has expired. A qualifying approved top-up unlocks it again and removes the expired date.</p>}
+              </div>}
               <div className="mt-4 grid grid-cols-3 gap-2">
-                {[100, 500, 1000, 2000, 5000].map((v) => (
+                {Array.from(new Set([100, 500, 1000, 2000, 5000, ...(unlockMinimum !== null ? [unlockMinimum] : [])])).sort((a, b) => a - b).map((v) => (
                   <button key={v} onClick={() => setAmt(v)} className={`rounded-xl border p-3 text-xs ${amt === v ? "border-primary bg-primary/10" : "border-border"}`}>₹{v}</button>
                 ))}
               </div>
@@ -307,7 +315,7 @@ function HistoryBtn({ username, name, district }: { username: string; name?: str
           <div className="mt-4 max-h-96 space-y-2 overflow-y-auto">
             {rows.map((r) => (
               <div key={r.id} className="flex justify-between rounded-xl bg-background/40 p-3 text-sm">
-                <div><div>{r.type}</div><div className="text-xs text-muted-foreground">{r.note}</div></div>
+                <div><div>{r.type === "admin_credit" || r.type === "bonus" ? "Admin credited" : r.type}</div><div className="text-xs text-muted-foreground">{r.note}</div></div>
                 <div className={r.amount >= 0 ? "text-primary" : "text-destructive-foreground/80"}>{r.amount >= 0 ? "+" : ""}₹{r.amount}</div>
               </div>
             ))}
