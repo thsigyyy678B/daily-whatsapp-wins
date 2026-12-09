@@ -1037,6 +1037,8 @@ function SubmissionsTab() {
   const [userFlags, setUserFlags] = useState<Record<string, any>>({});
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<AdminFilter>("all");
+  const [group, setGroup] = useState<"free" | "paid">("free");
+  const [check, setCheck] = useState<"yes" | "no">("yes");
 
   const load = async () => {
     const { data } = await supabase
@@ -1082,19 +1084,49 @@ function SubmissionsTab() {
     .filter((a) => matchesSearch(q, [a.user_username, a.task?.name, a.whatsapp_number, adminFlagText(userFlags[a.user_username])], [a.submitted_at, a.assigned_at]))
     .sort((a, b) => Number(userFlags[b.user_username]?.admin_tag === "most_success") - Number(userFlags[a.user_username]?.admin_tag === "most_success"));
 
+  const groupedRows = visibleRows
+    .filter((a) => (a.task?.type === "paid" ? "paid" : "free") === group)
+    .filter((a) => submissionReview(a).passed === (check === "yes"));
+
   return (
     <div className="space-y-4">
       <ArchiveBar />
       <SearchBox value={q} onChange={setQ} placeholder="Search username, task, tag, premium or date" />
       <AdminFilterChips value={filter} onChange={setFilter} />
       <div className="text-sm text-muted-foreground">{visibleRows.length} of {rows.length} pending submissions · Most success shown first</div>
-      {(["free", "paid"] as const).map((taskType) => <section key={taskType} className="space-y-4 rounded-3xl border border-border p-4">
-        <h2 className="font-display text-xl font-bold">{taskType === "free" ? "Free task submissions" : "Sponsored (Paid) task submissions"}</h2>
-        {[true, false].map((passed) => {
-          const groupedRows = visibleRows.filter((a) => (a.task?.type === "paid" ? "paid" : "free") === taskType && submissionReview(a).passed === passed);
-          return <div key={String(passed)} className="space-y-3">
-            <h3 className={`text-sm font-bold ${passed ? "text-primary" : "text-destructive"}`}>AUTO CHECK · {passed ? "YES" : "NO"} · {groupedRows.length}</h3>
-            {groupedRows.length === 0 && <p className="text-xs text-muted-foreground">No submissions in this group.</p>}
+      <div className="flex flex-wrap gap-2">
+        {(["free", "paid"] as const).map((taskType) => {
+          const count = visibleRows.filter((a) => (a.task?.type === "paid" ? "paid" : "free") === taskType).length;
+          return (
+            <button
+              key={taskType}
+              type="button"
+              onClick={() => setGroup(taskType)}
+              className={`rounded-full border px-4 py-1.5 text-sm font-semibold transition ${group === taskType ? "border-primary bg-primary text-primary-foreground" : "border-border bg-secondary/40 text-muted-foreground"}`}
+            >
+              {taskType === "free" ? "Free" : "Sponsored (Paid)"} · {count}
+            </button>
+          );
+        })}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {(["yes", "no"] as const).map((value) => {
+          const passed = value === "yes";
+          const count = visibleRows.filter((a) => (a.task?.type === "paid" ? "paid" : "free") === group && submissionReview(a).passed === passed).length;
+          return (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setCheck(value)}
+              className={`rounded-full border px-4 py-1.5 text-sm font-semibold transition ${check === value ? (passed ? "border-primary bg-primary text-primary-foreground" : "border-destructive bg-destructive text-destructive-foreground") : "border-border bg-secondary/40 text-muted-foreground"}`}
+            >
+              AUTO CHECK · {passed ? "YES" : "NO"} · {count}
+            </button>
+          );
+        })}
+      </div>
+      <section className="space-y-3 rounded-3xl border border-border p-4">
+        <h2 className="font-display text-xl font-bold">{group === "free" ? "Free task submissions" : "Sponsored (Paid) task submissions"} · AUTO CHECK {check === "yes" ? "YES" : "NO"}</h2>
       <div className="grid gap-4 md:grid-cols-2">
         {groupedRows.map((a) => {
           const review = submissionReview(a);
@@ -1195,10 +1227,8 @@ function SubmissionsTab() {
           );
         })}
       </div>
-
-          </div>;
-        })}
-      </section>)}
+        {groupedRows.length === 0 && <p className="text-xs text-muted-foreground">No submissions in this group.</p>}
+      </section>
 
       {previewProof && (
         <div
@@ -1878,4 +1908,3 @@ function SubAdminTab() {
     </div>
   );
 }
-
