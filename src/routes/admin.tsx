@@ -7,7 +7,7 @@ import { AdminReport } from "@/components/admin-report";
 import { SponsoredControls, SponsoredTab } from "@/components/sponsored-access";
 import { SPONSORED_UNLOCK_SETTING, sponsoredUnlockMinimum } from "@/lib/sponsored-access";
 import { supabase } from "@/lib/supabase";
-import { BACKUP_HOLD_MS, getWashoutCandidates } from "@/lib/washout";
+import { BACKUP_HOLD_MS, getWashoutCandidates, isCleanupDue } from "@/lib/washout";
 import { DriveMedia } from "@/components/drive-media";
 import { getSession } from "@/lib/session";
 import { isMissingFn, staffCreds } from "@/lib/secure";
@@ -45,6 +45,8 @@ const TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaigns", "Withd
 const SUB_ADMIN_TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaigns", "Withdrawals", "Wallet Approvals", "Sponsored"] as const;
 const MAX_SUB_ADMINS = 5;
 type Tab = (typeof TABS)[number];
+const CLEANUP_LAST_RUN_KEY = "dwc_admin_cleanup_last_run";
+let cleanupLastRun = 0;
 
 async function purgeInactiveUsers(): Promise<number> {
   try {
@@ -154,7 +156,19 @@ function Admin() {
       return;
     }
     setReady(true);
-    purgeInactiveUsers().then(() => refreshCounts());
+    const now = Date.now();
+    let lastRun = cleanupLastRun;
+    try {
+      lastRun = Math.max(lastRun, Number(localStorage.getItem(CLEANUP_LAST_RUN_KEY)) || 0);
+    } catch { /* Use the in-memory guard when browser storage is unavailable. */ }
+    if (isCleanupDue(lastRun, now)) {
+      // Record before starting so repeated mounts do not start duplicate cleanup.
+      cleanupLastRun = now;
+      try { localStorage.setItem(CLEANUP_LAST_RUN_KEY, String(now)); } catch { /* In-memory guard remains active. */ }
+      purgeInactiveUsers().then(() => refreshCounts());
+    } else {
+      void refreshCounts();
+    }
     const onBizChange = () => refreshCounts();
     window.addEventListener(BUSINESS_COUNT_CHANGED_EVENT, onBizChange);
     return () => window.removeEventListener(BUSINESS_COUNT_CHANGED_EVENT, onBizChange);
