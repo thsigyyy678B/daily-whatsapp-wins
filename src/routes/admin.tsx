@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
 import { AdminReport } from "@/components/admin-report";
 import { SponsoredControls, SponsoredTab } from "@/components/sponsored-access";
+import { DistrictSelect, SaveMoneyCommissions, SaveMoneyTab, SaveMoneyTag, SaveMoneyToggle, useSaveMoneyMembers } from "@/components/save-money-admin";
 import { SPONSORED_UNLOCK_SETTING, sponsoredUnlockMinimum } from "@/lib/sponsored-access";
 import { supabase } from "@/lib/supabase";
 import { BACKUP_HOLD_MS, getWashoutCandidates, isCleanupDue } from "@/lib/washout";
@@ -41,12 +42,13 @@ export const Route = createFileRoute("/admin")({
   component: Admin,
 });
 
-const TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaigns", "Withdrawals", "Wallet Approvals", "Sponsored", "Report", "Backup", "Sub Admin", "Settings"] as const;
+const TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaigns", "Withdrawals", "Wallet Approvals", "Sponsored", "Save Money", "Report", "Backup", "Sub Admin", "Settings"] as const;
 const SUB_ADMIN_TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaigns", "Withdrawals", "Wallet Approvals", "Sponsored"] as const;
 const MAX_SUB_ADMINS = 5;
 type Tab = (typeof TABS)[number];
 const CLEANUP_LAST_RUN_KEY = "dwc_admin_cleanup_last_run";
 let cleanupLastRun = 0;
+const CLEANUP_SETTING_KEY = "admin_cleanup_last_run";
 
 async function purgeInactiveUsers(): Promise<number> {
   try {
@@ -156,19 +158,26 @@ function Admin() {
       return;
     }
     setReady(true);
-    const now = Date.now();
-    let lastRun = cleanupLastRun;
-    try {
-      lastRun = Math.max(lastRun, Number(localStorage.getItem(CLEANUP_LAST_RUN_KEY)) || 0);
-    } catch { /* Use the in-memory guard when browser storage is unavailable. */ }
-    if (isCleanupDue(lastRun, now)) {
-      // Record before starting so repeated mounts do not start duplicate cleanup.
-      cleanupLastRun = now;
-      try { localStorage.setItem(CLEANUP_LAST_RUN_KEY, String(now)); } catch { /* In-memory guard remains active. */ }
-      purgeInactiveUsers().then(() => refreshCounts());
-    } else {
+    void (async () => {
+      const now = Date.now();
+      let lastRun = cleanupLastRun;
+      try {
+        lastRun = Math.max(lastRun, Number(localStorage.getItem(CLEANUP_LAST_RUN_KEY)) || 0);
+      } catch { /* Use the in-memory guard when browser storage is unavailable. */ }
+      // Shared timer in the settings table so every device honours the same 10-hour gap.
+      try {
+        const { data } = await supabase.from("settings").select("value").eq("key", CLEANUP_SETTING_KEY).maybeSingle();
+        lastRun = Math.max(lastRun, Number(data?.value) || 0);
+      } catch { /* Fall back to the browser timer. */ }
+      if (isCleanupDue(lastRun, now)) {
+        // Record before starting so repeated mounts and other devices do not start duplicate cleanup.
+        cleanupLastRun = now;
+        try { localStorage.setItem(CLEANUP_LAST_RUN_KEY, String(now)); } catch { /* In-memory guard remains active. */ }
+        try { await supabase.from("settings").upsert({ key: CLEANUP_SETTING_KEY, value: now }, { onConflict: "key" }); } catch { /* Local guard remains. */ }
+        await purgeInactiveUsers();
+      }
       void refreshCounts();
-    }
+    })();
     const onBizChange = () => refreshCounts();
     window.addEventListener(BUSINESS_COUNT_CHANGED_EVENT, onBizChange);
     return () => window.removeEventListener(BUSINESS_COUNT_CHANGED_EVENT, onBizChange);
@@ -265,6 +274,7 @@ function Admin() {
           {tab === "Withdrawals" && <WithdrawalsTab />}
           {tab === "Wallet Approvals" && <WalletApprovalsTab />}
           {tab === "Sponsored" && <SponsoredTab />}
+          {tab === "Save Money" && <SaveMoneyTab />}
           {tab === "Report" && <AdminReport />}
           {tab === "Backup" && <BackupTab onUsersChanged={refreshCounts} />}
           {tab === "Sub Admin" && <SubAdminTab />}
@@ -549,6 +559,7 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
                   <div className="mt-0.5 text-xs text-muted-foreground">
                     {u.district ? `District: ${u.district}` : "District: not added"}
                   </div>
+                  <SaveMoneyTag show={u.save_money === true} />
                 </td>
                 <td className="p-3">{u.phone}</td>
                 <td className="p-3 text-xs text-muted-foreground">{new Date(u.created_at).toLocaleString()}</td>
@@ -577,6 +588,7 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
                 <td className="p-3">
                   <div className="flex flex-col items-start gap-2">
                     <SponsoredControls user={u} allowExpiry={getSession()?.role === "admin"} onDone={load} />
+                    {getSession()?.role === "admin" && <SaveMoneyToggle user={u} onDone={load} />}
                     <button onClick={() => togglePause(u)} className={`rounded-full border px-3 py-1 text-xs font-semibold ${u.is_paused ? "border-amber-400/40 bg-amber-400/10 text-amber-300" : "border-border text-muted-foreground"}`}>
                       {u.is_paused ? "Resume user" : "Pause user"}
                     </button>
@@ -712,6 +724,7 @@ function TasksTab() {
     unlock_amount: "",
     max_takers: "",
     ends_on: "",
+    district: "",
     commission_sale: false,
     commission_phone: "",
     commission_percent: "",
@@ -740,6 +753,7 @@ function TasksTab() {
       commission_sale: Boolean(f.commission_sale),
       commission_phone: f.commission_sale ? f.commission_phone.trim() : null,
       commission_percent: f.commission_sale ? Number(f.commission_percent) || 0 : null,
+      ...(f.district ? { district: f.district } : {}),
       ...(f.ends_on ? { ends_at: new Date(`${f.ends_on}T23:59:59`).toISOString() } : {}),
     });
     if (error) toast.error(error.message);
@@ -753,6 +767,7 @@ function TasksTab() {
         unlock_amount: "",
         max_takers: "",
         ends_on: "",
+        district: "",
         commission_sale: false,
         commission_phone: "",
         commission_percent: "",
@@ -824,6 +839,7 @@ function TasksTab() {
           {type === "paid" && <Field label="Unlock amount (₹)"><input type="number" className={inputCls} value={f.unlock_amount} onChange={(e) => setF({ ...f, unlock_amount: e.target.value })} /></Field>}
           <Field label="Max takers (0 = unlimited)"><input type="number" className={inputCls} value={f.max_takers} onChange={(e) => setF({ ...f, max_takers: e.target.value })} /></Field>
           <Field label="End date (optional — no new takers after this day)"><input type="date" className={inputCls} value={f.ends_on} onChange={(e) => setF({ ...f, ends_on: e.target.value })} /></Field>
+          <Field label="District (optional — only Save Money users of this district)"><DistrictSelect value={f.district} onChange={(v) => setF({ ...f, district: v })} /></Field>
         </div>
 
         <div className="mt-4 rounded-2xl border border-border/50 bg-background/30 p-4">
@@ -876,6 +892,7 @@ function TasksTab() {
                 <button onClick={() => setDeleteTarget(t)} className="text-destructive-foreground/80"><Trash2 className="h-4 w-4" /></button>
               </div>
               <div className="mt-2 text-xs text-muted-foreground">₹{t.payout} · {t.required_views}+ views{t.type === "paid" && ` · unlock ₹${t.unlock_amount}`}</div>
+              {t.district && <div className="mt-1 text-xs font-semibold text-amber-200">📍 {t.district} · Save Money district task</div>}
               {t.ends_at && <div className={`mt-1 text-xs font-semibold ${new Date(t.ends_at).getTime() <= Date.now() ? "text-rose-400" : "text-primary"}`}>{new Date(t.ends_at).getTime() <= Date.now() ? "Ended" : "Ends"} {new Date(t.ends_at).toLocaleDateString()}</div>}
 
               {t.commission_sale && (
@@ -1046,6 +1063,7 @@ function ArchiveBar() {
 }
 
 function SubmissionsTab() {
+  const smcMembers = useSaveMoneyMembers();
   const [rows, setRows] = useState<any[]>([]);
   const [previewProof, setPreviewProof] = useState<string | null>(null);
   const [userFlags, setUserFlags] = useState<Record<string, any>>({});
@@ -1175,6 +1193,7 @@ function SubmissionsTab() {
                           {submitter.admin_tag === "most_success" ? "★ Most time success" : "⚠ Most time fail"}
                         </span>
                       )}
+                      <div><SaveMoneyTag show={smcMembers.has(a.user_username)} /></div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="rounded-full border border-border bg-secondary/60 px-3 py-1 text-xs font-semibold">₹{a.task?.payout ?? 0} payout</span>
@@ -1456,6 +1475,7 @@ function CampaignsTab() {
 }
 
 function WithdrawalsTab() {
+  const smcMembers = useSaveMoneyMembers();
   const [rows, setRows] = useState<any[]>([]);
   const [userFlags, setUserFlags] = useState<Record<string, any>>({});
   const [q, setQ] = useState("");
@@ -1523,6 +1543,7 @@ function WithdrawalsTab() {
   return (
     <div className="space-y-4">
       <SearchBox value={q} onChange={setQ} placeholder="Search username or date (e.g. 05/12/2026)" />
+      <SaveMoneyCommissions />
       <div className="text-sm text-muted-foreground">{rows.length} requests · Pending shown first, most success first within each group</div>
       <div className="grid gap-3 md:grid-cols-2">
         {visibleRows.map((w) => (
@@ -1534,6 +1555,7 @@ function WithdrawalsTab() {
                 <div className="text-xs font-mono text-primary">@{w.user_username}</div>
                 <div className="text-xs text-muted-foreground">📞 {String(userFlags[w.user_username]?.phone ?? "").trim() || "Not added"}</div>
                 {userFlags[w.user_username]?.admin_tag === "most_success" && <div className="mt-1 text-[11px] font-semibold text-primary">★ Most success · Priority</div>}
+                <SaveMoneyTag show={smcMembers.has(w.user_username)} />
               </div>
               <span className={`text-xs uppercase font-semibold ${w.status === "done" || w.status === "refunded" ? "text-primary" : "text-amber-400"}`}>{w.status}</span>
             </div>
@@ -1562,6 +1584,7 @@ function WithdrawalsTab() {
 }
 
 function WalletApprovalsTab() {
+  const smcMembers = useSaveMoneyMembers();
   const [rows, setRows] = useState<any[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -1607,6 +1630,7 @@ function WalletApprovalsTab() {
               <div>
                 <div className="font-display text-xl font-bold">₹{t.amount}</div>
                 <div className="text-xs font-mono text-primary">@{t.user_username}</div>
+                <SaveMoneyTag show={smcMembers.has(t.user_username)} />
                 <div className="text-xs text-muted-foreground">Name: <b className="text-foreground">{t.user_name || "—"}</b></div>
               </div>
               <span className={`text-xs uppercase font-semibold ${t.status === "approved" ? "text-primary" : t.status === "rejected" ? "text-destructive" : "text-amber-400"}`}>{t.status}</span>
@@ -1922,3 +1946,4 @@ function SubAdminTab() {
     </div>
   );
 }
+
