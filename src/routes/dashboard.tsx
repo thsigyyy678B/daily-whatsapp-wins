@@ -13,6 +13,7 @@ import { DriveMedia } from "@/components/drive-media";
 import { driveToDownload } from "@/lib/supabase";
 import { isCommissionSalePackage } from "@/lib/commission-sale";
 import { isPremiumActive } from "@/lib/limits";
+import { isSponsoredActive, SPONSORED_UNLOCK_SETTING, sponsoredUnlockMinimum } from "@/lib/sponsored-access";
 
 export const Route = createFileRoute("/dashboard")({
   head: () => ({
@@ -79,6 +80,9 @@ function Dashboard() {
   const [upi, setUpi] = useState("");
   const [takers, setTakers] = useState<Record<string, number>>({});
   const [maintenanceMode, setMaintenanceMode] = useState(false);
+  const [unlockMinimum, setUnlockMinimum] = useState<number | null>(null);
+  const [accessNow, setAccessNow] = useState(Date.now());
+  const [agreeBusy, setAgreeBusy] = useState(false);
 
   const [commissionListings, setCommissionListings] = useState<CommissionListing[]>([]);
 
@@ -139,8 +143,9 @@ function Dashboard() {
     const { data: settings } = await supabase
       .from("settings")
       .select("key,value")
-      .in("key", ["free_tasks_per_24h", "max_free_tasks", "upi_id", "maintenance_mode"]);
+      .in("key", ["free_tasks_per_24h", "max_free_tasks", "upi_id", "maintenance_mode", SPONSORED_UNLOCK_SETTING]);
 
+    setUnlockMinimum(sponsoredUnlockMinimum(settings?.find((r) => r.key === SPONSORED_UNLOCK_SETTING)?.value));
     settings?.forEach((r) => {
       if (r.key === "free_tasks_per_24h" || r.key === "max_free_tasks") {
         setMaxFree(Number(r.value) || 2);
@@ -192,6 +197,27 @@ function Dashboard() {
     load();
   }, [load]);
 
+  useEffect(() => {
+    const expiry = Date.parse(me?.sponsored_expires_at ?? "");
+    if (!Number.isFinite(expiry) || expiry <= accessNow) return;
+    const timer = window.setTimeout(() => setAccessNow(Date.now()), Math.min(expiry - Date.now(), 2147483647));
+    return () => window.clearTimeout(timer);
+  }, [me?.sponsored_expires_at, accessNow]);
+
+  async function agreeSponsored() {
+    if (!me || agreeBusy) return;
+    setAgreeBusy(true);
+    try {
+      const { data, error } = await supabase.from("app_users")
+        .update({ sponsored_policy_accepted_at: new Date().toISOString() })
+        .eq("username", me.username).is("sponsored_policy_accepted_at", null)
+        .select("sponsored_policy_accepted_at").maybeSingle();
+      if (error) { toast.error("Could not save your agreement. Please try again."); return; }
+      if (data) setMe((previous: any) => ({ ...previous, sponsored_policy_accepted_at: data.sponsored_policy_accepted_at }));
+      else await load();
+    } finally { setAgreeBusy(false); }
+  }
+
   const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
   const freeTakenLast24h = mine.filter(
@@ -201,13 +227,25 @@ function Dashboard() {
   const freeLimitReached = freeTakenLast24h >= maxFree;
 
   // Free-only earners keep existing assignments but do not see new sponsored opportunities.
-  const sponsoredAllowed = me?.can_sponsored !== false;
+  const sponsoredAllowed = isSponsoredActive(me, accessNow);
   const commissionTasks = sponsoredAllowed ? tasks.filter((t) => Boolean(t.commission_sale)) : [];
   const regularTasks = tasks.filter((t) => !t.commission_sale && (sponsoredAllowed || t.type === "free"));
 
   return (
     <div className="min-h-screen bg-background text-foreground">
       <SiteHeader />
+
+      {sponsoredAllowed && me && "sponsored_policy_accepted_at" in me && !me.sponsored_policy_accepted_at && <Modal onClose={() => {}}>
+        <div role="dialog" aria-modal="true" aria-labelledby="sponsored-unlocked-title" className="text-center">
+          <div className="mx-auto mb-4 grid h-16 w-16 place-items-center rounded-2xl border border-primary/40 bg-primary/15 text-primary"><Wallet className="h-8 w-8" /></div>
+          <div className="text-xs font-semibold uppercase tracking-widest text-primary">Your next opportunity</div>
+          <h2 id="sponsored-unlocked-title" className="mt-2 font-display text-2xl font-bold text-primary">Sponsored Tasks Unlocked!</h2>
+          <p className="mt-4 text-sm text-muted-foreground">Before taking a task, read and understand all rules, policies, required views and proof instructions. Follow the 18–24 hour proof guidance carefully.</p>
+          <div className="mt-4 rounded-2xl border border-destructive/30 bg-destructive/10 p-4 text-left text-sm">Rule violations may lead to task rejection and loss of the wallet unlock fee. You are responsible for following the instructions and for any resulting loss.</div>
+          <p className="mt-3 text-xs text-muted-foreground">Access to this section does not remove each task’s wallet unlock fee.</p>
+          <button autoFocus disabled={agreeBusy} onClick={agreeSponsored} className="btn-premium mt-5 w-full disabled:opacity-60">{agreeBusy ? "Saving…" : "I agree"}</button>
+        </div>
+      </Modal>}
 
       <main className="mx-auto max-w-5xl px-4 py-8">
 
@@ -417,15 +455,21 @@ function Dashboard() {
         </section>
         )}
 
+        {!sponsoredAllowed && me && <div className="mb-6 rounded-3xl border border-primary/30 bg-primary/10 p-5">
+          <h2 className="font-display text-xl font-bold">Sponsored Tasks {me.sponsored_expires_at && Date.parse(me.sponsored_expires_at) <= accessNow ? "Expired" : "Locked"}</h2>
+          <p className="mt-2 text-sm text-muted-foreground">{unlockMinimum !== null ? `Top up ₹${unlockMinimum.toLocaleString("en-IN")} or more in a single payment. Sponsored access unlocks once admin approves it.` : "Contact admin to enable sponsored access."}</p>
+          <Link to="/wallet" className="btn-ghost-emerald mt-4 text-sm">Go to Wallet</Link>
+        </div>}
+
         {/* AVAILABLE STANDARD TASKS */}
-        <section>
+        {(sponsoredAllowed ? ["free", "paid"] : ["free"]).map((taskType) => <section key={taskType} className="mb-8">
           <SectionTitle
-            title="Available Tasks"
-            subtitle="Put to WhatsApp status, verify views, get paid"
+            title={taskType === "free" ? "Free Tasks" : "Sponsored Tasks"}
+            subtitle={taskType === "free" ? "Put to WhatsApp status, verify views, get paid" : "Unlock with your wallet, follow the rules and submit proof"}
           />
 
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {regularTasks.map((t) => (
+            {regularTasks.filter((t) => t.type === taskType).map((t) => (
               <TaskCard
                 key={t.id}
                 task={t}
@@ -442,12 +486,12 @@ function Dashboard() {
             ))}
           </div>
 
-          {regularTasks.length === 0 && (
+          {regularTasks.filter((t) => t.type === taskType).length === 0 && (
             <div className="glass rounded-3xl p-12 text-center text-muted-foreground">
-              No regular tasks available right now. Check back soon.
+              No {taskType === "free" ? "free" : "sponsored"} tasks available right now. Check back soon.
             </div>
           )}
-        </section>
+        </section>)}
 
       </main>
     </div>
@@ -693,7 +737,7 @@ function TaskCard({
 
       const { data: currentAccess, error: accessError } = await supabase
         .from("app_users")
-        .select("is_paused,can_sponsored")
+        .select("is_paused,can_sponsored,sponsored_expires_at")
         .eq("username", s.username)
         .maybeSingle();
       if (accessError || !currentAccess) {
@@ -706,7 +750,7 @@ function TaskCard({
         onDone();
         return;
       }
-      if (task.type === "paid" && currentAccess.can_sponsored === false) {
+      if (task.type === "paid" && !isSponsoredActive(currentAccess)) {
         toast.error("Sponsored task access is not enabled for your account.");
         setOpen(false);
         onDone();
@@ -1052,5 +1096,7 @@ function Modal({
     document.body
   );
 }
+
+
 
 
