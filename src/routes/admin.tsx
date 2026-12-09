@@ -4,6 +4,8 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
 import { AdminReport } from "@/components/admin-report";
+import { SponsoredControls, SponsoredTab } from "@/components/sponsored-access";
+import { SPONSORED_UNLOCK_SETTING, sponsoredUnlockMinimum } from "@/lib/sponsored-access";
 import { supabase } from "@/lib/supabase";
 import { BACKUP_HOLD_MS, getWashoutCandidates } from "@/lib/washout";
 import { DriveMedia } from "@/components/drive-media";
@@ -39,8 +41,8 @@ export const Route = createFileRoute("/admin")({
   component: Admin,
 });
 
-const TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaigns", "Withdrawals", "Wallet Approvals", "Report", "Backup", "Sub Admin", "Settings"] as const;
-const SUB_ADMIN_TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaigns", "Withdrawals", "Wallet Approvals"] as const;
+const TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaigns", "Withdrawals", "Wallet Approvals", "Sponsored", "Report", "Backup", "Sub Admin", "Settings"] as const;
+const SUB_ADMIN_TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaigns", "Withdrawals", "Wallet Approvals", "Sponsored"] as const;
 const MAX_SUB_ADMINS = 5;
 type Tab = (typeof TABS)[number];
 
@@ -175,6 +177,7 @@ function Admin() {
             {subTab === "Campaigns" && <CampaignsTab />}
             {subTab === "Withdrawals" && <WithdrawalsTab />}
             {subTab === "Wallet Approvals" && <WalletApprovalsTab />}
+            {subTab === "Sponsored" && <SponsoredTab />}
           </div>
         </main>
       </div>
@@ -247,6 +250,7 @@ function Admin() {
           {tab === "Campaigns" && <CampaignsTab />}
           {tab === "Withdrawals" && <WithdrawalsTab />}
           {tab === "Wallet Approvals" && <WalletApprovalsTab />}
+          {tab === "Sponsored" && <SponsoredTab />}
           {tab === "Report" && <AdminReport />}
           {tab === "Backup" && <BackupTab onUsersChanged={refreshCounts} />}
           {tab === "Sub Admin" && <SubAdminTab />}
@@ -371,6 +375,17 @@ function BackupTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
         const deleteAt = Date.parse(u.washed_out_at) + BACKUP_HOLD_MS;
         const hoursLeft = Math.max(0, Math.ceil((deleteAt - Date.now()) / 3600000));
         const last = lastTask[u.username];
+        const details = [
+          `Name: ${u.name || "—"}`,
+          `ID: @${u.username}`,
+          `Mobile: ${u.phone || "Not added"}`,
+          `Wallet balance: ₹${Number(u.wallet ?? 0).toLocaleString("en-IN")}`,
+          `Tasks done: ${u.tasks_done ?? 0}`,
+          `Last task taken: ${last ? new Date(last).toLocaleString() : "No task found"}`,
+          `Registered: ${u.created_at ? new Date(u.created_at).toLocaleDateString() : "—"}`,
+          `Washed out: ${new Date(u.washed_out_at).toLocaleString()}`,
+          `Permanent delete in: ${hoursLeft} h`,
+        ].join("\n");
         return (
           <div key={u.username} className="rounded-2xl border border-border bg-background/40 p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -378,13 +393,22 @@ function BackupTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
                 <div className="font-semibold">{u.name || "—"} <span className="text-muted-foreground">@{u.username}</span></div>
                 <div className="text-xs text-muted-foreground">📞 {u.phone || "Not added"}</div>
               </div>
-              <button
-                onClick={() => recover(u.username)}
-                disabled={busy === u.username}
-                className="shrink-0 rounded-full bg-primary px-4 py-1.5 text-sm font-semibold text-primary-foreground disabled:opacity-60"
-              >
-                {busy === u.username ? "Recovering…" : "Recover"}
-              </button>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => { navigator.clipboard.writeText(details).then(() => toast.success("Account details copied"), () => toast.error("Couldn't copy")); }}
+                  className="rounded-full border border-primary/40 px-3 py-1.5 text-xs font-semibold text-primary"
+                >
+                  Copy
+                </button>
+                <button
+                  onClick={() => recover(u.username)}
+                  disabled={busy === u.username}
+                  className="rounded-full bg-primary px-4 py-1.5 text-sm font-semibold text-primary-foreground disabled:opacity-60"
+                >
+                  {busy === u.username ? "Recovering…" : "Recover"}
+                </button>
+              </div>
             </div>
             <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
               <div>Wallet balance: <b className="text-primary">₹{Number(u.wallet ?? 0).toLocaleString("en-IN")}</b></div>
@@ -449,14 +473,6 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
     const { error } = await supabase.from("app_users").update({ is_paused: paused }).eq("username", u.username);
     if (error) { toast.error(error.message); return; }
     toast.success(paused ? `@${u.username} paused` : `@${u.username} resumed`);
-    load();
-  }
-
-  async function toggleSponsored(u: any) {
-    const allowed = u.can_sponsored === false;
-    const { error } = await supabase.from("app_users").update({ can_sponsored: allowed }).eq("username", u.username);
-    if (error) { toast.error(error.message); return; }
-    toast.success(allowed ? `Sponsored tasks enabled for @${u.username}` : `Sponsored tasks disabled for @${u.username}`);
     load();
   }
 
@@ -546,9 +562,7 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
                 </td>
                 <td className="p-3">
                   <div className="flex flex-col items-start gap-2">
-                    <button onClick={() => toggleSponsored(u)} className={`rounded-full border px-3 py-1 text-xs font-semibold ${u.can_sponsored !== false ? "border-primary bg-primary/15 text-primary" : "border-border text-muted-foreground"}`}>
-                      Sponsored: {u.can_sponsored !== false ? "ON" : "OFF"}
-                    </button>
+                    <SponsoredControls user={u} allowExpiry={getSession()?.role === "admin"} onDone={load} />
                     <button onClick={() => togglePause(u)} className={`rounded-full border px-3 py-1 text-xs font-semibold ${u.is_paused ? "border-amber-400/40 bg-amber-400/10 text-amber-300" : "border-border text-muted-foreground"}`}>
                       {u.is_paused ? "Resume user" : "Pause user"}
                     </button>
@@ -640,8 +654,8 @@ async function creditWallet(target: string, amount: number, type: string, note: 
   if (countTask) patch.tasks_done = Number(u.tasks_done) + 1;
   const { error: e2 } = await supabase.from("app_users").update(patch).eq("username", target);
   if (e2) return e2.message;
-  await supabase.from("wallet_history").insert({ user_username: target, amount, type, note });
-  return null;
+  const { error: historyError } = await supabase.from("wallet_history").insert({ user_username: target, amount, type, note });
+  return historyError ? `Wallet credited, but history could not be saved: ${historyError.message}. Do not credit again.` : null;
 }
 
 function AddMoneyModal({ user, onDone }: { user: any; onDone: () => void }) {
@@ -653,7 +667,7 @@ function AddMoneyModal({ user, onDone }: { user: any; onDone: () => void }) {
     const n = Number(amt);
     if (!n || n <= 0) { toast.error("Enter a valid amount"); return; }
     if (!reason.trim()) { toast.error("Reason is required"); return; }
-    const err1 = await creditWallet(user.username, n, "bonus", reason.slice(0, 50), false);
+    const err1 = await creditWallet(user.username, n, "admin_credit", reason.slice(0, 50), false);
     if (err1) { toast.error(err1); return; }
     toast.success(`Added ₹${n}`);
     setOpen(false);
@@ -1074,8 +1088,15 @@ function SubmissionsTab() {
       <SearchBox value={q} onChange={setQ} placeholder="Search username, task, tag, premium or date" />
       <AdminFilterChips value={filter} onChange={setFilter} />
       <div className="text-sm text-muted-foreground">{visibleRows.length} of {rows.length} pending submissions · Most success shown first</div>
+      {(["free", "paid"] as const).map((taskType) => <section key={taskType} className="space-y-4 rounded-3xl border border-border p-4">
+        <h2 className="font-display text-xl font-bold">{taskType === "free" ? "Free task submissions" : "Sponsored (Paid) task submissions"}</h2>
+        {[true, false].map((passed) => {
+          const groupedRows = visibleRows.filter((a) => (a.task?.type === "paid" ? "paid" : "free") === taskType && submissionReview(a).passed === passed);
+          return <div key={String(passed)} className="space-y-3">
+            <h3 className={`text-sm font-bold ${passed ? "text-primary" : "text-destructive"}`}>AUTO CHECK · {passed ? "YES" : "NO"} · {groupedRows.length}</h3>
+            {groupedRows.length === 0 && <p className="text-xs text-muted-foreground">No submissions in this group.</p>}
       <div className="grid gap-4 md:grid-cols-2">
-        {visibleRows.map((a) => {
+        {groupedRows.map((a) => {
           const review = submissionReview(a);
           const viewDifference = review.submittedViews - review.requiredViews;
           const submitter = userFlags[a.user_username];
@@ -1111,6 +1132,7 @@ function SubmissionsTab() {
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="rounded-full border border-border bg-secondary/60 px-3 py-1 text-xs font-semibold">₹{a.task?.payout ?? 0} payout</span>
+                      {a.task?.type === "paid" && <span className="rounded-full border border-primary/40 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">₹{a.task?.unlock_amount ?? 0} unlock</span>}
                       <span className={`rounded-full border px-3 py-1 text-xs font-bold ${
                         review.passed
                           ? "border-primary/40 bg-primary/10 text-primary"
@@ -1173,6 +1195,10 @@ function SubmissionsTab() {
           );
         })}
       </div>
+
+          </div>;
+        })}
+      </section>)}
 
       {previewProof && (
         <div
@@ -1644,6 +1670,23 @@ function SettingsTab() {
         </label>
       </Section>
 
+      <Section title="Sponsored access unlock">
+        <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+          <Field label="Minimum single top-up to unlock sponsored access (₹)" hint="Only an approved wallet top-up at or above this amount unlocks access. Manual credits do not count. Leave blank to disable automatic unlocking.">
+            <input type="number" min="0.01" step="0.01" className={inputCls} value={s[SPONSORED_UNLOCK_SETTING] ?? ""} onChange={(e) => upd(SPONSORED_UNLOCK_SETTING, e.target.value)} />
+          </Field>
+          <button className="btn-premium" onClick={() => {
+            const raw = s[SPONSORED_UNLOCK_SETTING];
+            const minimum = sponsoredUnlockMinimum(raw);
+            if (raw !== "" && raw !== null && raw !== undefined && minimum === null) { toast.error("Enter a positive amount with up to two decimals"); return; }
+            supabase.rpc("dwc_set_sponsored_minimum", { ...staffCreds(), p_amount: minimum }).then(({ error }) => {
+              if (error) toast.error(error.message); else { toast.success("Saved"); load(); }
+            });
+          }}>Save unlock amount</button>
+        </div>
+        <p className="mt-3 text-xs text-muted-foreground">Existing access stays unchanged. A qualifying approved top-up also unlocks expired access again; a future expiry is kept.</p>
+      </Section>
+
       <Section title="Payment details">
         <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
           <Field label="Single UPI ID (used for QR code generation)"><input className={inputCls} value={s.upi_id ?? ""} onChange={(e) => upd("upi_id", e.target.value)} /></Field>
@@ -1835,3 +1878,4 @@ function SubAdminTab() {
     </div>
   );
 }
+
