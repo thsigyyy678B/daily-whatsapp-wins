@@ -284,7 +284,7 @@ function TopupBtn({ me, upi, whatsapp, unlockMinimum }: { me: any; upi: string; 
                   <div className="mt-4 rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-xs text-amber-300">
                     After paying, go to your payment screenshot, find the exact transaction ID and paste it here. A false transaction ID may result in rejection.
                   </div>
-                  <Field label="Transaction ID"><input className={inputCls} value={txn} onChange={(e) => setTxn(e.target.value)} /></Field>
+                  <Field label="Transaction ID"><input className={inputCls} value={txn} onChange={(e) => setTxn(e.target.value)} placeholder="Enter transaction ID" /></Field>
                   <button onClick={submit} disabled={busy} className="btn-premium mt-5 w-full disabled:cursor-not-allowed disabled:opacity-60">{busy ? "Processing…" : "Submit for approval"}</button>
                 </>
               )}
@@ -349,8 +349,14 @@ function ReferralBtn({ code, pct }: { code: string; pct: number }) {
 function Modal({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
   return createPortal(
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur" onClick={onClose}>
-      <div className="glass w-full max-w-md rounded-3xl p-6" onClick={(e) => e.stopPropagation()}>{children}</div>
+      <div
+        className="glass max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-3xl p-6"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {children}
+      </div>
     </div>,
     document.body,
   );
 }
+
