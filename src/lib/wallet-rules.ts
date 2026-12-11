@@ -1,27 +1,34 @@
-import assert from "node:assert/strict";
-import { describe, it } from "node:test";
-import { withdrawableBalance } from "./wallet-rules";
+export const TOPUP_HOLD_SETTING = "sponsored_topup_hold_days";
+export const DEFAULT_TOPUP_HOLD_DAYS = 30;
 
-const now = Date.parse("2026-12-11T12:00:00Z");
-const day = 86400000;
-const at = (offset: number) => new Date(now - offset * day).toISOString();
+export type WalletRow = { amount: number | string | null; type: string | null; created_at: string };
 
-describe("wallet withdrawal rules", () => {
-  it("normal top-ups cannot be withdrawn but task earnings can", () => {
-    const r = withdrawableBalance(150, [{ amount: 100, type: "topup_approved", created_at: at(100) }, { amount: 50, type: "task_payout", created_at: at(1) }], 500, 30, now);
-    assert.deepEqual(r, { locked: 100, withdrawable: 50 });
-  });
-  it("qualifying top-up unlocks after the hold days", () => {
-    const h = [{ amount: 500, type: "topup_approved", created_at: at(10) }];
-    assert.equal(withdrawableBalance(500, h, 500, 30, now).withdrawable, 0);
-    assert.equal(withdrawableBalance(500, h, 500, 5, now).withdrawable, 500);
-  });
-  it("spending uses locked top-up money first", () => {
-    const r = withdrawableBalance(80, [{ amount: 100, type: "topup_approved", created_at: at(1) }, { amount: -40, type: "task_unlock", created_at: at(1) }, { amount: 20, type: "task_payout", created_at: at(1) }], 500, 30, now);
-    assert.deepEqual(r, { locked: 60, withdrawable: 20 });
-  });
-  it("withdrawals do not reduce the locked amount", () => {
-    const r = withdrawableBalance(100, [{ amount: 100, type: "topup_approved", created_at: at(1) }, { amount: 30, type: "task_payout", created_at: at(1) }, { amount: -30, type: "withdraw_pending", created_at: at(1) }], null, 30, now);
-    assert.deepEqual(r, { locked: 100, withdrawable: 0 });
-  });
-});
+export function topupHoldDays(value: unknown): number {
+  if (value === null || value === undefined || value === "") return DEFAULT_TOPUP_HOLD_DAYS;
+  const days = Number(value);
+  return Number.isInteger(days) && days >= 0 ? days : DEFAULT_TOPUP_HOLD_DAYS;
+}
+
+/**
+ * Top-ups below the sponsored minimum stay locked forever; a qualifying top-up
+ * is locked until its hold days pass. Spending (negative entries other than
+ * withdrawals) uses locked top-up money first. Task earnings stay withdrawable.
+ */
+export function withdrawableBalance(wallet: number, history: WalletRow[], minimum: number | null, holdDays: number, now = Date.now()) {
+  const balance = Number.isFinite(wallet) && wallet > 0 ? wallet : 0;
+  let pool = 0;
+  let spent = 0;
+  for (const row of history) {
+    const amount = Number(row.amount);
+    if (!Number.isFinite(amount)) continue;
+    const type = String(row.type ?? "");
+    if (type === "topup_approved" && amount > 0) {
+      const qualifies = minimum !== null && amount >= minimum;
+      const releaseAt = Date.parse(row.created_at) + holdDays * 86400000;
+      if (!qualifies || !Number.isFinite(releaseAt) || releaseAt > now) pool += amount;
+    } else if (amount < 0 && !type.startsWith("withdraw")) spent += -amount;
+  }
+  const locked = Math.min(balance, Math.max(0, pool - spent));
+  return { locked: Math.round(locked * 100) / 100, withdrawable: Math.round((balance - locked) * 100) / 100 };
+}
+
