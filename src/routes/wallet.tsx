@@ -6,9 +6,10 @@ import { supabase } from "@/lib/supabase";
 import { getSession } from "@/lib/session";
 import { isMissingFn } from "@/lib/secure";
 import { SPONSORED_UNLOCK_SETTING, sponsoredUnlockMinimum } from "@/lib/sponsored-access";
+import { TOPUP_HOLD_SETTING, topupHoldDays, withdrawableBalance } from "@/lib/wallet-rules";
 import { toast } from "sonner";
 import { Field, inputCls } from "./login";
-import { Gift, MessageCircle, Share2, Wallet } from "lucide-react";
+import { Gift, Info, MessageCircle, Share2, Wallet } from "lucide-react";
 
 export const Route = createFileRoute("/wallet")({
   head: () => ({
@@ -32,18 +33,24 @@ function WalletPage() {
   const [upi, setUpi] = useState("");
   const [adminWhatsApp, setAdminWhatsApp] = useState("");
   const [unlockMinimum, setUnlockMinimum] = useState<number | null>(null);
+  const [holdDays, setHoldDays] = useState(30);
+  const [withdrawable, setWithdrawable] = useState(0);
 
   const load = useCallback(async () => {
     const s = getSession();
     if (!s || s.role !== "user") { nav({ to: "/login" }); return; }
     const [{ data: u }, { data: settings }, { data: hist }] = await Promise.all([
       supabase.from("app_users").select("*").eq("username", s.username).maybeSingle(),
-      supabase.from("settings").select("key,value").in("key", ["referral_percent", "upi_id", "admin_whatsapp_number", SPONSORED_UNLOCK_SETTING]),
-      supabase.from("wallet_history").select("amount").eq("user_username", s.username),
+      supabase.from("settings").select("key,value").in("key", ["referral_percent", "upi_id", "admin_whatsapp_number", SPONSORED_UNLOCK_SETTING, TOPUP_HOLD_SETTING]),
+      supabase.from("wallet_history").select("amount,type,created_at").eq("user_username", s.username),
     ]);
     setMe(u);
     setEarned((hist ?? []).reduce((t: number, r: any) => t + (Number(r.amount) > 0 ? Number(r.amount) : 0), 0));
-    setUnlockMinimum(sponsoredUnlockMinimum(settings?.find((r) => r.key === SPONSORED_UNLOCK_SETTING)?.value));
+    const minimum = sponsoredUnlockMinimum(settings?.find((r) => r.key === SPONSORED_UNLOCK_SETTING)?.value);
+    const hold = topupHoldDays(settings?.find((r) => r.key === TOPUP_HOLD_SETTING)?.value);
+    setUnlockMinimum(minimum);
+    setHoldDays(hold);
+    setWithdrawable(withdrawableBalance(Number(u?.wallet ?? 0), (hist ?? []) as any[], minimum, hold).withdrawable);
     settings?.forEach((r) => {
       if (r.key === "referral_percent") setRefPct(Number(r.value));
       if (r.key === "upi_id") setUpi(String(r.value ?? ""));
@@ -74,8 +81,9 @@ function WalletPage() {
           <div className="mt-6 flex flex-wrap justify-center gap-2">
             <ReferralBtn code={me.referral_code} pct={refPct} />
             <TopupBtn me={me} upi={upi} whatsapp={adminWhatsApp} unlockMinimum={unlockMinimum} />
-            <WithdrawBtn me={me} onDone={load} />
+            <WithdrawBtn me={me} withdrawable={withdrawable} onDone={load} />
             <HistoryBtn username={me.username} name={me.name} district={me.district} />
+            <RulesBtn unlockMinimum={unlockMinimum} holdDays={holdDays} />
           </div>
         </div>
       </div>
@@ -83,7 +91,7 @@ function WalletPage() {
   );
 }
 
-function WithdrawBtn({ me, onDone }: any) {
+function WithdrawBtn({ me, withdrawable, onDone }: any) {
   const [open, setOpen] = useState(false);
   const [method, setMethod] = useState<"bank" | "upi" | "coupon">("upi");
   const [d1, setD1] = useState("");
@@ -105,6 +113,10 @@ function WithdrawBtn({ me, onDone }: any) {
       }
       if (want > current) {
         toast.error("Amount is more than your wallet balance");
+        return;
+      }
+      if (want > Number(withdrawable ?? 0)) {
+        toast.error(`You can withdraw up to ₹${Number(withdrawable ?? 0).toFixed(2)}. Top-up money cannot be withdrawn — see Wallet Rules.`);
         return;
       }
       if (method === "upi" && !upiId) {
@@ -176,8 +188,8 @@ function WithdrawBtn({ me, onDone }: any) {
       {open && (
         <Modal onClose={() => setOpen(false)}>
           <h3 className="font-display text-xl font-bold">Withdraw</h3>
-          <div className="mt-1 text-xs text-muted-foreground">Wallet balance: ₹{Number(me.wallet).toFixed(2)}</div>
-          <Field label="Amount to withdraw (₹)"><input className={inputCls} inputMode="decimal" value={amtText} onChange={(e) => setAmtText(e.target.value.replace(/[^0-9.]/g, ""))} placeholder={`Max ₹${Number(me.wallet).toFixed(2)}`} /></Field>
+          <div className="mt-1 text-xs text-muted-foreground">Wallet balance: ₹{Number(me.wallet).toFixed(2)} · Withdrawable: <b className="text-primary">₹{Number(withdrawable ?? 0).toFixed(2)}</b></div>
+          <Field label="Amount to withdraw (₹)"><input className={inputCls} inputMode="decimal" value={amtText} onChange={(e) => setAmtText(e.target.value.replace(/[^0-9.]/g, ""))} placeholder={`Max ₹${Number(withdrawable ?? 0).toFixed(2)}`} /></Field>
           <div className="mt-4 grid grid-cols-3 gap-2">
             {(["upi", "bank", "coupon"] as const).map((m) => (
               <button key={m} onClick={() => setMethod(m)} className={`rounded-xl border p-3 text-xs ${method === m ? "border-primary bg-primary/10" : "border-border"}`}>
@@ -340,6 +352,27 @@ function ReferralBtn({ code, pct }: { code: string; pct: number }) {
             <p className="mt-3 text-xs text-muted-foreground">Earn {pct}% of your friend's first-task payout.</p>
           </div>
           <button className="btn-premium mt-4 w-full" onClick={() => { navigator.clipboard.writeText(code); toast.success("Copied"); }}><Share2 className="h-4 w-4" /> Copy code</button>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+function RulesBtn({ unlockMinimum, holdDays }: { unlockMinimum: number | null; holdDays: number }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button onClick={() => setOpen(true)} className="btn-soft text-sm"><Info className="h-4 w-4" /> Wallet Rules</button>
+      {open && (
+        <Modal onClose={() => setOpen(false)}>
+          <h3 className="font-display text-xl font-bold">Wallet &amp; Withdrawal Rules</h3>
+          <ul className="mt-4 space-y-3 text-sm">
+            <li className="rounded-xl bg-primary/10 p-3"><b>Task earnings:</b> money you earn from tasks can always be withdrawn.</li>
+            <li className="rounded-xl bg-background/40 p-3"><b>Normal top-ups:</b> top-up money cannot be withdrawn. You can use it to unlock tasks, and the earnings from those tasks can be withdrawn.</li>
+            <li className="rounded-xl bg-background/40 p-3"><b>Sponsored unlock top-up{unlockMinimum !== null ? ` (₹${unlockMinimum} or more in one payment)` : ""}:</b> any unused amount from this top-up can be withdrawn after {holdDays} days.</li>
+            <li className="rounded-xl bg-background/40 p-3"><b>Unlocking tasks</b> uses your top-up money first, so your earnings stay withdrawable.</li>
+          </ul>
+          <button onClick={() => setOpen(false)} className="btn-premium mt-5 w-full">OK</button>
         </Modal>
       )}
     </>
