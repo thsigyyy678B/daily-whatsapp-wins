@@ -1023,7 +1023,7 @@ function ArchiveBar() {
       .select("*, task:tasks(*)")
       .in("status", ["approved", "rejected"])
       .gte("assigned_at", cutoff)
-      .order("assigned_at", { ascending: true });
+      .order("assigned_at", { ascending: false });
     setList(data ?? []);
   };
   useEffect(() => { load(); }, []);
@@ -1957,3 +1957,4 @@ function SubAdminTab() {
     </div>
   );
 }
+
