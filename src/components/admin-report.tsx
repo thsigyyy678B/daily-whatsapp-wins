@@ -3,18 +3,18 @@ import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "rec
 import { ClipboardList, Eye, IndianRupee, RefreshCw, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
-import { buildAdminReport, buildProfitReport, buildTypeBreakdown, reportWindow, type ReportReview, type ReportTask, type ReportUnlock, type ReportEvent, type ReportPayout, type ReportSubmission } from "@/lib/admin-report";
+import { buildAdminReport, buildCashProfit, buildTypeBreakdown, reportWindow, type ReportReview, type ReportTask, type ReportUnlock, type ReportCampaign, type ReportEvent, type ReportPayout, type ReportSubmission } from "@/lib/admin-report";
 import { supabase } from "@/lib/supabase";
 
-type Report = ReturnType<typeof buildAdminReport> & { split: ReturnType<typeof buildTypeBreakdown>; profit: ReturnType<typeof buildProfitReport> };
+type Report = ReturnType<typeof buildAdminReport> & { split: ReturnType<typeof buildTypeBreakdown>; profit: ReturnType<typeof buildCashProfit> };
 
-async function readReportRows<T>(table: string, columns: string, dateColumn: string, start: string, end: string, type?: string): Promise<T[]> {
+async function readReportRows<T>(table: string, columns: string, dateColumn: string, start: string, end: string, filter: Record<string, string> = {}): Promise<T[]> {
   const rows: T[] = [];
   for (let offset = 0; ; offset += 1000) {
     let query = dateColumn
       ? supabase.from(table).select(columns).gte(dateColumn, start).lte(dateColumn, end).order(dateColumn).order("id").range(offset, offset + 999)
       : supabase.from(table).select(columns).order("id").range(offset, offset + 999);
-    if (type) query = query.eq("type", type);
+    for (const [key, value] of Object.entries(filter)) query = query.eq(key, value);
     const { data, error } = await query;
     if (error) throw new Error("Unable to load the report. Please try again.");
     const page = (data ?? []) as unknown as T[];
@@ -40,17 +40,19 @@ export function AdminReport() {
     try {
       const now = new Date();
       const { start, end } = reportWindow(now);
-      const [tasks, submissions, payouts, allTasks, unlocks, packages] = await Promise.all([
+      const [tasks, submissions, payouts, allTasks, unlocks, packages, topups, withdrawals] = await Promise.all([
         readReportRows<ReportEvent & { type: string | null }>("tasks", "created_at,type", "created_at", start.toISOString(), end.toISOString()),
         readReportRows<ReportSubmission & ReportReview>("task_assignments", "submitted_at,views,task_id,status", "submitted_at", start.toISOString(), end.toISOString()),
-        readReportRows<ReportPayout>("wallet_history", "created_at,amount", "created_at", start.toISOString(), end.toISOString(), "task_payout"),
+        readReportRows<ReportPayout>("wallet_history", "created_at,amount", "created_at", start.toISOString(), end.toISOString(), { type: "task_payout" }),
         readReportRows<ReportTask>("tasks", "id,type,payout,unlock_amount", "", "", ""),
         readReportRows<ReportUnlock>("task_assignments", "task_id,assigned_at", "assigned_at", start.toISOString(), end.toISOString()),
-        readReportRows<ReportPayout>("campaigns", "created_at,amount", "created_at", start.toISOString(), end.toISOString()),
+        readReportRows<ReportCampaign>("campaigns", "created_at,amount,status", "created_at", start.toISOString(), end.toISOString()),
+        readReportRows<ReportPayout>("wallet_history", "created_at,amount", "created_at", start.toISOString(), end.toISOString(), { type: "topup_approved" }),
+        readReportRows<{ completed_at: string; amount: number | string | null }>("withdrawals", "completed_at,amount", "completed_at", start.toISOString(), end.toISOString(), { status: "done" }),
       ]);
       const summary = buildAdminReport(tasks, submissions, payouts, now);
       const split = buildTypeBreakdown(allTasks, tasks, submissions, unlocks, now);
-      setReport({ ...summary, split, profit: buildProfitReport(packages, split.paidRevenue, split.freeSaved, summary.totals.payouts, now) });
+      setReport({ ...summary, split, profit: buildCashProfit(packages, topups, withdrawals.map((w) => ({ created_at: w.completed_at, amount: w.amount })), now) });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to load the report.");
     } finally { setLoading(false); }
@@ -92,10 +94,10 @@ export function AdminReport() {
           </div>)}
         </div>
         <div className="rounded-lg border border-border bg-card p-5">
-          <div className="flex items-center justify-between gap-2 text-sm text-muted-foreground"><span>Total profit earned · Last 30 days</span><IndianRupee className="h-4 w-4 text-primary" /></div>
+          <div className="flex items-center justify-between gap-2 text-sm text-muted-foreground"><span>Real cash profit · Last 30 days</span><IndianRupee className="h-4 w-4 text-primary" /></div>
           <div className="mt-3 break-words font-display text-3xl font-bold tabular-nums tracking-normal">₹{number(report.profit.total)}</div>
-          <p className="mt-3 text-sm text-muted-foreground">(Business packages + Sponsored task amounts + Rejected free task amounts) − Total task payout given</p>
-          <p className="mt-2 break-words text-sm tabular-nums">(₹{number(report.profit.businessPackages)} + ₹{number(report.split.paidRevenue)} + ₹{number(report.split.freeSaved)}) − ₹{number(report.totals.payouts)} = ₹{number(report.profit.total)}</p>
+          <p className="mt-3 text-sm text-muted-foreground">Real cash profit = (Approved business packages + Approved wallet top-ups) − Completed withdrawals</p>
+          <p className="mt-2 break-words text-sm tabular-nums">(₹{number(report.profit.businessPackages)} + ₹{number(report.profit.approvedTopups)}) − ₹{number(report.profit.cashOut)} = ₹{number(report.profit.total)}</p>
         </div>
         <div className="grid gap-8 lg:grid-cols-2">
           <div className="min-w-0 border-t border-border pt-5">
