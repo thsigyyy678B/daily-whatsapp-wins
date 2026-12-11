@@ -75,3 +75,19 @@ export function buildTypeBreakdown(allTasks: ReportTask[], postedTasks: (ReportE
   return out;
 }
 
+export type ReportCampaign = ReportPayout & { status?: string | null };
+
+// Real cash profit for the same 30-day window: (approved business packages + approved top-ups) − completed withdrawals.
+export function buildCashProfit(campaigns: ReportCampaign[], topups: ReportPayout[], withdrawals: ReportPayout[], now = new Date()) {
+  const { start, end } = reportWindow(now);
+  const sum = (rows: ReportPayout[]) => rows.reduce((total, row) => {
+    const time = new Date(row.created_at).getTime();
+    const amount = Math.abs(Number(row.amount));
+    return Number.isFinite(time) && time >= start.getTime() && time <= end.getTime() && Number.isFinite(amount) ? total + amount : total;
+  }, 0);
+  const businessPackages = sum(campaigns.filter((c) => c.status !== "pending" && c.status !== "rejected"));
+  const approvedTopups = sum(topups);
+  const cashIn = businessPackages + approvedTopups;
+  const cashOut = sum(withdrawals);
+  return { businessPackages, approvedTopups, cashIn, cashOut, total: cashIn - cashOut };
+}
