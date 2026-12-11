@@ -7,6 +7,7 @@ import { AdminReport } from "@/components/admin-report";
 import { SponsoredControls, SponsoredTab } from "@/components/sponsored-access";
 import { DistrictSelect, SaveMoneyCommissions, SaveMoneyTab, SaveMoneyTag, SaveMoneyToggle, useSaveMoneyMembers } from "@/components/save-money-admin";
 import { SPONSORED_UNLOCK_SETTING, sponsoredUnlockMinimum } from "@/lib/sponsored-access";
+import { TOPUP_HOLD_SETTING } from "@/lib/wallet-rules";
 import { supabase } from "@/lib/supabase";
 import { BACKUP_HOLD_MS, getWashoutCandidates, isCleanupDue } from "@/lib/washout";
 import { DriveMedia } from "@/components/drive-media";
@@ -1753,6 +1754,16 @@ function SettingsTab() {
           }}>Save unlock amount</button>
         </div>
         <p className="mt-3 text-xs text-muted-foreground">Existing access stays unchanged. A qualifying approved top-up also unlocks expired access again; a future expiry is kept.</p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+          <Field label="Days before a sponsored unlock top-up can be withdrawn" hint="Normal top-ups below the minimum are never withdrawable. Default 30 days.">
+            <input type="number" min="0" step="1" className={inputCls} value={s[TOPUP_HOLD_SETTING] ?? ""} placeholder="30" onChange={(e) => upd(TOPUP_HOLD_SETTING, e.target.value)} />
+          </Field>
+          <button className="btn-premium" onClick={() => {
+            const days = Number(s[TOPUP_HOLD_SETTING]);
+            if (!Number.isInteger(days) || days < 0) { toast.error("Enter whole days (0 or more)"); return; }
+            save(TOPUP_HOLD_SETTING, days);
+          }}>Save days</button>
+        </div>
       </Section>
 
       <Section title="Payment details">
@@ -1946,4 +1957,3 @@ function SubAdminTab() {
     </div>
   );
 }
-
