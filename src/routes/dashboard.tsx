@@ -16,7 +16,7 @@ import { isPremiumActive } from "@/lib/limits";
 import { SaveMoneyPanel } from "@/components/save-money-panel";
 import { canSeeTask, smcAccess, type SmcCriterion } from "@/lib/save-money";
 import { isSponsoredActive, SPONSORED_UNLOCK_SETTING, sponsoredUnlockMinimum } from "@/lib/sponsored-access";
-import { proofVerdict, readStatusViews, REUPLOAD_SCREENSHOT_MESSAGE } from "@/lib/proof-verification";
+import { canRequestManualReview, proofVerdict, readStatusViews, REUPLOAD_SCREENSHOT_MESSAGE } from "@/lib/proof-verification";
 import { instantoBenefit, useInstantoDelay } from "@/lib/instanto-delay";
 
 export const Route = createFileRoute("/dashboard")({
@@ -1063,10 +1063,11 @@ function SubmitProof({
   const [showUpgrade, setShowUpgrade] = useState(false);
   const [screenshot, setScreenshot] = useState<File | null>(null);
   const [fileInputKey, setFileInputKey] = useState(0);
+  const [failedScans, setFailedScans] = useState(0);
   const [proofUrl, setProofUrl] = useState("");
   const [views, setViews] = useState("");
   const [loading, setLoading] = useState(false);
-  const [phase, setPhase] = useState<"form" | "scanning" | "success" | "held" | "rejected">("form");
+  const [phase, setPhase] = useState<"form" | "scanning" | "success" | "held" | "rejected" | "manual">("form");
   const [progressMessage, setProgressMessage] = useState("Verifying screenshot…");
   const [progress, setProgress] = useState(0);
   const [formError, setFormError] = useState("");
@@ -1087,7 +1088,37 @@ function SubmitProof({
     onDone();
   }
 
+  async function submitManualReview() {
+    if (loading || !canRequestManualReview(failedScans)) return;
+    const session = getSession();
+    if (!session || session.role !== "user") { toast.error("Please log in again"); return; }
+    const enteredViews = Number(views);
+    if (!proofUrl.trim() || !views.trim() || !Number.isInteger(enteredViews) || enteredViews < 0) {
+      setFormError("Provide the Google Drive proof URL and a valid views count");
+      return;
+    }
+    const requiredViews = Number(assign.task?.required_views ?? 0);
+    const criteria = proofVerdict({ assignedAt: assign.assigned_at, enteredViews, scannedViews: requiredViews, requiredViews });
+    if (!criteria.approved) { setFormError(criteria.reason ?? "Task criteria not met. Please use Verify Screenshot & Submit."); return; }
+    setLoading(true);
+    setFormError("");
+    try {
+      const { data, error } = await supabase.from("task_assignments")
+        .update({ proof_image_url: proofUrl.trim(), views: enteredViews, status: "submitted", submitted_at: new Date().toISOString() })
+        .eq("id", assign.id).eq("user_username", session.username).eq("status", "assigned")
+        .is("verification_status", null).select("id").maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error("This task proof was already submitted or could not be saved.");
+      setScreenshot(null);
+      setFileInputKey((key) => key + 1);
+      setPhase("manual");
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : "Manual review could not be submitted. Please try again.");
+    } finally { setLoading(false); }
+  }
+
   async function submit() {
+    if (loading) return;
     const enteredViews = Number(views);
     if (!screenshot) { setFormError("Upload your status screenshot first"); return; }
     if (!proofUrl.trim() || !views.trim() || !Number.isInteger(enteredViews) || enteredViews < 0) {
@@ -1112,10 +1143,11 @@ function SubmitProof({
       const scannedViews = !preCheck.approved ? requiredViews : await readStatusViews(screenshot, (message, value) => {
         setProgressMessage(message);
         setProgress(value);
-      }, { enteredViews, requiredViews });
+      }, { enteredViews, requiredViews }).catch(() => null);
       setScreenshot(null);
       setFileInputKey((key) => key + 1);
       if (scannedViews === null) {
+        setFailedScans((count) => count + 1);
         setPhase("form");
         setFormError(REUPLOAD_SCREENSHOT_MESSAGE);
         toast.error(REUPLOAD_SCREENSHOT_MESSAGE);
@@ -1188,6 +1220,7 @@ function SubmitProof({
             <Field label="1. Upload the same status screenshot">
               <input key={fileInputKey} type="file" accept="image/*" className={inputCls} onChange={(event) => { setScreenshot(event.target.files?.[0] ?? null); setFormError(""); }} />
               <p className="mt-1 text-xs text-muted-foreground">Used only for instant browser verification. The photo is not uploaded or saved on our server.</p>
+              {failedScans > 0 && <p className="mt-1 text-xs text-muted-foreground">Unsuccessful screenshot scans: {failedScans}. After 3 unsuccessful scans, you can send your Drive link for manual admin review.</p>}
             </Field>
 
             <div className="rounded-xl border border-border bg-card/40 p-3 text-xs text-muted-foreground">
@@ -1201,7 +1234,18 @@ function SubmitProof({
               <input type="number" min={0} className={inputCls} placeholder="e.g. 150" value={views} onChange={(event) => setViews(event.target.value)} />
             </Field>
             <button onClick={submit} disabled={loading} className="btn-premium w-full"><ScanLine className="h-4 w-4" />Verify Screenshot & Submit</button>
+            {canRequestManualReview(failedScans) && <div className="rounded-xl border border-border p-3 text-sm">
+              <p className="mb-3 text-muted-foreground">Still unable to read your screenshot? Send the same public Google Drive link to admin for manual review. Only the link and entered views are saved; no automatic credit is given.</p>
+              <button onClick={submitManualReview} disabled={loading} className="btn-premium w-full">Send for Manual Admin Review</button>
+            </div>}
           </>}
+
+          {phase === "manual" && <div className="py-6 text-center" role="status">
+            <CheckCircle2 className="mx-auto h-16 w-16 text-primary" />
+            <h4 className="mt-4 font-display text-xl font-bold">Sent for manual admin review</h4>
+            <p className="mt-3 text-sm text-muted-foreground">Your Google Drive proof link has been submitted. Admin will review it and decide approval or rejection. No money has been credited yet. You can take other tasks now.</p>
+            <button onClick={finish} className="btn-premium mt-6 w-full">Got it</button>
+          </div>}
 
           {phase === "success" && <div className="py-6 text-center" role="status">
             <CheckCircle2 className="mx-auto h-20 w-20 text-primary" />
@@ -1253,5 +1297,4 @@ function Modal({
     document.body
   );
 }
-
 
