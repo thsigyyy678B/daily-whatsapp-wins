@@ -1,5 +1,9 @@
 export const REUPLOAD_SCREENSHOT_MESSAGE = "Please re-upload your screenshot";
 
+export function canRequestManualReview(failedScans: number): boolean {
+  return Number.isInteger(failedScans) && failedScans >= 3;
+}
+
 export type ProofVerdict = {
   approved: boolean;
   reason: string | null;
@@ -40,6 +44,7 @@ function parseCountLine(line: string): number | null {
   let count: string | null = null;
   let labelled = false;
   let eye = false;
+  let hasFooterAction = false;
   for (const rawToken of line.trim().split(/\s+/)) {
     if (!rawToken) continue;
     if (/👁/u.test(rawToken)) eye = true;
@@ -56,10 +61,13 @@ function parseCountLine(line: string): number | null {
       continue;
     }
     if (VIEWS_WORD.test(core)) { labelled = true; continue; }
+    if (/^(boost|share|forward|status|promote)$/i.test(core)) { hasFooterAction = true; continue; }
     if (/^[a-z]$/i.test(core)) continue; // eye icon misread as a single letter
     return null;
   }
   if (count === null) return null;
+  // Ignore adjacent WhatsApp actions only beside an identified views pill.
+  if (hasFooterAction && !labelled && !eye) return null;
   const digits = count.replace(/,/g, "");
   // Unlabelled five-digit chunks can be poster contact numbers, not views.
   if (digits.length >= 5 && !labelled && !eye) return null;
