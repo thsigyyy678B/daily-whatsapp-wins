@@ -19,31 +19,23 @@ export function proofVerdict(input: {
   if (elapsed > 24) {
     return { approved: false, reason: "Your task is rejected because task overtime 24+." };
   }
-  if (input.scannedViews !== input.enteredViews) {
-    return { approved: false, reason: `Your task is rejected because screenshot views (${input.scannedViews}) do not match the entered views (${input.enteredViews}).` };
+  if (!Number.isInteger(input.scannedViews) || input.scannedViews < input.requiredViews) {
+    return { approved: false, reason: `Your task is rejected because screenshot views were ${input.scannedViews}, required ${input.requiredViews}.` };
   }
-  if (input.enteredViews < input.requiredViews) {
+  if (!Number.isInteger(input.enteredViews) || input.enteredViews < input.requiredViews) {
     return { approved: false, reason: `Your task is rejected because view count was ${input.enteredViews}, required ${input.requiredViews}.` };
   }
   return { approved: true, reason: null };
 }
 
-/** Prefer a number explicitly labelled as views; WhatsApp also shows only the number beside the eye icon. */
+/** Accept only an unambiguous count line, never an arbitrary number in poster text. */
 export function extractStatusViews(text: string): number | null {
-  const normalised = text.replace(/[Oo]/g, "0").replace(/[|]/g, "1");
-  const labelled = [...normalised.matchAll(/(\d[\d,]{0,8})\s*(?:views?|vw)\b/gi)];
-  const labelledValue = labelled.length ? Number(labelled[labelled.length - 1]?.[1]?.replace(/,/g, "")) : Number.NaN;
-  if (Number.isInteger(labelledValue) && labelledValue >= 0) return labelledValue;
-
-  const lines = normalised.split(/\n+/).reverse();
-  for (const line of lines) {
-    if (/\d\s*[:.]\s*\d|hours?\s+ago|minutes?\s+ago|today|yesterday/i.test(line)) continue;
-    const matches = [...line.matchAll(/(?<![\d,.])\d{1,7}(?![\d,.])/g)];
-    if (!matches.length) continue;
-    const value = Number(matches[matches.length - 1]?.[0]);
-    if (Number.isInteger(value) && value >= 0) return value;
+  const counts = new Set<number>();
+  for (const line of text.split(/\n+/)) {
+    const match = line.trim().match(/^(?:👁\uFE0F?\s*)?(\d{1,7}|\d{1,3}(?:,\d{3}){1,2})\s*(?:views?|vw)?$/i);
+    if (match?.[1]) counts.add(Number(match[1].replace(/,/g, "")));
   }
-  return null;
+  return counts.size === 1 ? [...counts][0] ?? null : null;
 }
 
 async function loadImage(file: File): Promise<ImageBitmap | HTMLImageElement> {
@@ -62,16 +54,15 @@ async function loadImage(file: File): Promise<ImageBitmap | HTMLImageElement> {
   }
 }
 
-function scanCanvas(image: ImageBitmap | HTMLImageElement, inverted: boolean): HTMLCanvasElement {
+function scanCanvas(image: ImageBitmap | HTMLImageElement, inverted: boolean, bottomFraction: number): HTMLCanvasElement {
   const width = "naturalWidth" in image ? image.naturalWidth : image.width;
   const height = "naturalHeight" in image ? image.naturalHeight : image.height;
   if (!width || !height) throw new Error("Invalid screenshot dimensions");
 
-  // WhatsApp places the eye/view pill at bottom-left. Discarding the top 55%
-  // avoids names, timestamps and advertising text while retaining tall and wide screenshots.
+  // Start with the bottom-left 20%; expand only when neither pass finds a count.
   const sourceX = 0;
-  const sourceY = Math.floor(height * 0.55);
-  const sourceWidth = Math.max(1, Math.floor(width * 0.78));
+  const sourceY = Math.floor(height * (1 - bottomFraction));
+  const sourceWidth = Math.max(1, Math.floor(width * 0.55));
   const sourceHeight = Math.max(1, height - sourceY);
   const targetWidth = Math.min(1400, Math.max(700, sourceWidth * 2));
   const scale = targetWidth / sourceWidth;
@@ -96,8 +87,7 @@ function scanCanvas(image: ImageBitmap | HTMLImageElement, inverted: boolean): H
   const range = Math.max(1, max - min);
   for (let i = 0; i < pixels.data.length; i += 4) {
     let grey = ((pixels.data[i]! - min) / range) * 255;
-    // Gentle contrast stretching preserves anti-aliased digits on both light and dark status backgrounds.
-    grey = Math.max(0, Math.min(255, (grey - 128) * 1.35 + 128));
+    // Linear stretching preserves faint digit loops instead of clipping them away.
     if (inverted) grey = 255 - grey;
     pixels.data[i] = grey;
     pixels.data[i + 1] = grey;
@@ -116,23 +106,35 @@ export async function readStatusViews(file: File, onProgress?: (message: string,
   const image = await loadImage(file);
   const canvases: HTMLCanvasElement[] = [];
   try {
-    const { recognize } = await import("tesseract.js");
-    for (const inverted of [false, true]) {
-      const canvas = scanCanvas(image, inverted);
-      canvases.push(canvas);
-      onProgress?.(inverted ? "Improving screenshot contrast…" : "Checking status screenshot…", inverted ? 0.45 : 0.1);
-      const result = await recognize(canvas, "eng", {
+    const { createWorker } = await import("tesseract.js");
+    const worker = await createWorker("eng", 1, {
         logger: (message: { status?: string; progress?: number }) => {
           if (message.status === "recognizing text") onProgress?.("Reading the views count…", 0.45 + (message.progress ?? 0) * 0.45);
         },
-      });
-      const views = extractStatusViews(result.data.text);
-      if (views !== null) {
-        onProgress?.("Screenshot read successfully", 1);
-        return views;
+    });
+    try {
+      await worker.setParameters({ tessedit_char_whitelist: "0123456789, viewsVIEWvw" });
+      for (const bottomFraction of [0.2, 0.3]) {
+        const readings: number[] = [];
+        for (const inverted of [false, true]) {
+          const canvas = scanCanvas(image, inverted, bottomFraction);
+          canvases.push(canvas);
+          onProgress?.(inverted ? "Confirming the screenshot count…" : "Checking status screenshot…", inverted ? 0.45 : 0.1);
+          const result = await worker.recognize(canvas);
+          const views = extractStatusViews(result.data.text);
+          if (views !== null && result.data.confidence >= 70) readings.push(views);
+        }
+        if (readings.length === 2 && readings[0] === readings[1]) {
+          onProgress?.("Screenshot read successfully", 1);
+          return readings[0] ?? null;
+        }
+        // A partial or conflicting read is uncertain; do not guess or use poster numbers.
+        if (readings.length > 0) return null;
       }
+      return null;
+    } finally {
+      await worker.terminate();
     }
-    return null;
   } finally {
     if ("close" in image && typeof image.close === "function") image.close();
     for (const canvas of canvases) {
