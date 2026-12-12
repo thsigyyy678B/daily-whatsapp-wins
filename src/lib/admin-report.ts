@@ -58,7 +58,7 @@ export function buildTypeBreakdown(allTasks: ReportTask[], postedTasks: (ReportE
   const num = (value: number | string | null) => { const n = Number(value); return Number.isFinite(n) && n > 0 ? n : 0; };
   const byId = new Map(allTasks.map((t) => [String(t.id), t]));
   const kind = (type: string | null) => (type === "paid" ? "paid" : "free");
-  const out = { freePosted: 0, paidPosted: 0, freeAccepted: 0, paidAccepted: 0, freeRejected: 0, freeSaved: 0, paidUnlocks: 0, paidRevenue: 0 };
+  const out = { freePosted: 0, paidPosted: 0, freeAccepted: 0, paidAccepted: 0, freeRejected: 0, freeSaved: 0, paidUnlocks: 0, paidRevenue: 0, paidRejected: 0, paidRejectedRevenue: 0 };
   postedTasks.forEach((t) => { if (inWindow(t.created_at)) { if (kind(t.type) === "paid") out.paidPosted += 1; else out.freePosted += 1; } });
   reviews.forEach((r) => {
     const task = byId.get(String(r.task_id));
@@ -66,6 +66,7 @@ export function buildTypeBreakdown(allTasks: ReportTask[], postedTasks: (ReportE
     const k = kind(task.type);
     if (r.status === "approved") { if (k === "paid") out.paidAccepted += 1; else out.freeAccepted += 1; }
     if (r.status === "rejected" && k === "free") { out.freeRejected += 1; out.freeSaved += num(task.payout); }
+    if (r.status === "rejected" && k === "paid") { out.paidRejected += 1; out.paidRejectedRevenue += num(task.unlock_amount); }
   });
   unlocks.forEach((u) => {
     const task = byId.get(String(u.task_id));
@@ -91,3 +92,4 @@ export function buildCashProfit(campaigns: ReportCampaign[], topups: ReportPayou
   const cashOut = sum(withdrawals);
   return { businessPackages, approvedTopups, cashIn, cashOut, total: cashIn - cashOut };
 }
+
