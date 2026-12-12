@@ -28,17 +28,55 @@ export function proofVerdict(input: {
   return { approved: true, reason: null };
 }
 
-/** Accept only an unambiguous count line, never an arbitrary number in poster text. */
-export function extractStatusViews(text: string): number | null {
+const COUNT_TOKEN = /^(\d{1,7}|\d{1,3}(?:,\d{3}){1,2})$/;
+const VIEWS_WORD = /^v[a-z]{0,5}$/i;
+
+/**
+ * Reads one footer line such as "👁 55", "@ 55 ® ©" or "> 107 vews @".
+ * WhatsApp icons around the pill are tolerated; any real word, a second number,
+ * prices, times or phone formats reject the whole line (poster text).
+ */
+function parseCountLine(line: string): number | null {
+  let count: string | null = null;
+  let labelled = false;
+  let eye = false;
+  for (const rawToken of line.trim().split(/\s+/)) {
+    if (!rawToken) continue;
+    if (/👁/u.test(rawToken)) eye = true;
+    const token = rawToken.replace(/👁\uFE0F?/gu, "");
+    const core = token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+    if (!core) continue; // icon or button symbol
+    const glued = core.match(/^(\d{1,7})(v[a-z]{0,5})$/i);
+    const number = COUNT_TOKEN.test(core) ? core : glued?.[1] ?? null;
+    if (number) {
+      // Prices, percentages, times, dates and +country codes are never view counts.
+      if (count !== null || /[%₹$/:+#\-]/.test(token)) return null;
+      count = number;
+      if (glued) labelled = true;
+      continue;
+    }
+    if (VIEWS_WORD.test(core)) { labelled = true; continue; }
+    if (/^[a-z]$/i.test(core)) continue; // eye icon misread as a single letter
+    return null;
+  }
+  if (count === null) return null;
+  const digits = count.replace(/,/g, "");
+  // Unlabelled five-digit chunks can be poster contact numbers, not views.
+  if (digits.length >= 5 && !labelled && !eye) return null;
+  return Number(digits);
+}
+
+/**
+ * Accept only an unambiguous count line, never an arbitrary number in poster text.
+ * When the entered count appears as a valid count line it is preferred.
+ */
+export function extractStatusViews(text: string, enteredViews?: number): number | null {
   const counts = new Set<number>();
   for (const line of text.split(/\n+/)) {
-    const match = line.trim().match(/^(?:(👁\uFE0F?)|[oO0@©®•·.:*°]{1,2}(?=\s))?\s*(\d{1,7}|\d{1,3}(?:,\d{3}){1,2})\s*(views?|vw)?\.?$/i);
-    if (!match?.[2]) continue;
-    const digits = match[2].replace(/,/g, "");
-    // Unlabelled five-digit chunks can be poster contact numbers, not views.
-    if (digits.length >= 5 && !match[1] && !match[3]) continue;
-    counts.add(Number(digits));
+    const value = parseCountLine(line);
+    if (value !== null) counts.add(value);
   }
+  if (enteredViews !== undefined && counts.has(enteredViews)) return enteredViews;
   return counts.size === 1 ? [...counts][0] ?? null : null;
 }
 
@@ -105,7 +143,11 @@ function scanCanvas(image: ImageBitmap | HTMLImageElement, inverted: boolean, bo
  * Reads the screenshot locally. The File, bitmap and canvases are never uploaded,
  * persisted or converted into a permanent URL.
  */
-export async function readStatusViews(file: File, onProgress?: (message: string, progress: number) => void): Promise<number | null> {
+export async function readStatusViews(
+  file: File,
+  onProgress?: (message: string, progress: number) => void,
+  expected?: { enteredViews: number; requiredViews: number },
+): Promise<number | null> {
   if (!file.type.startsWith("image/") || file.size <= 0 || file.size > 20 * 1024 * 1024) return null;
   const image = await loadImage(file);
   const canvases: HTMLCanvasElement[] = [];
@@ -117,29 +159,33 @@ export async function readStatusViews(file: File, onProgress?: (message: string,
         },
     });
     try {
-      await worker.setParameters({ tessedit_char_whitelist: "0123456789, viewsVIEWvw" });
-      // Collect readings across every crop; accept a count only when it is
-      // confirmed twice or read once with high confidence, and never when
-      // different counts disagree (avoids guessing from poster text).
+      // No character whitelist: forcing icons into digits produced false counts.
+      await worker.setParameters({ tessedit_pageseg_mode: "6" } as never);
       const readings: { views: number; confidence: number }[] = [];
-      for (const bottomFraction of [0.15, 0.2, 0.3]) {
+      const fractions = [0.15, 0.22, 0.3, 0.4, 0.5];
+      for (const [index, bottomFraction] of fractions.entries()) {
         for (const inverted of [false, true]) {
           const canvas = scanCanvas(image, inverted, bottomFraction);
           canvases.push(canvas);
-          onProgress?.(inverted ? "Confirming the screenshot count…" : "Checking status screenshot…", inverted ? 0.45 : 0.1);
+          onProgress?.(inverted ? "Confirming the screenshot count…" : "Checking status screenshot…", 0.1 + (index / fractions.length) * 0.8);
           const result = await worker.recognize(canvas);
-          const views = extractStatusViews(result.data.text);
-          if (views !== null && result.data.confidence >= 45) readings.push({ views, confidence: result.data.confidence });
+          const views = extractStatusViews(result.data.text, expected?.enteredViews);
+          if (views === null || result.data.confidence < 30) continue;
+          // The entered count found on a clean count line is a confident match.
+          if (expected && views === expected.enteredViews) {
+            onProgress?.("Screenshot read successfully", 1);
+            return views;
+          }
+          if (result.data.confidence >= 45) readings.push({ views, confidence: result.data.confidence });
         }
         const distinct = new Set(readings.map((r) => r.views));
-        if (distinct.size > 1) return null;
         const first = readings[0];
-        if (first && (readings.length >= 2 || first.confidence >= 80)) {
+        if (first && distinct.size === 1 && readings.length >= 2 && (!expected || first.views >= expected.requiredViews)) {
           onProgress?.("Screenshot read successfully", 1);
           return first.views;
         }
       }
-      return null;
+      return pickReading(readings, expected?.requiredViews);
     } finally {
       await worker.terminate();
     }
@@ -152,3 +198,22 @@ export async function readStatusViews(file: File, onProgress?: (message: string,
   }
 }
 
+/** Choose a count across all crops; a count below target needs unanimous, repeated evidence. */
+export function pickReading(readings: { views: number; confidence: number }[], requiredViews?: number): number | null {
+  if (readings.length === 0) return null;
+  const tally = new Map<number, { count: number; best: number }>();
+  for (const r of readings) {
+    const entry = tally.get(r.views) ?? { count: 0, best: 0 };
+    entry.count += 1;
+    entry.best = Math.max(entry.best, r.confidence);
+    tally.set(r.views, entry);
+  }
+  const ranked = [...tally.entries()].sort((x, y) => y[1].count - x[1].count);
+  const top = ranked[0];
+  if (!top) return null;
+  const [views, { count, best }] = top;
+  if (ranked[1] && ranked[1][1].count === count) return null;
+  if (count < 2 && !(tally.size === 1 && best >= 80)) return null;
+  if (requiredViews !== undefined && views < requiredViews && (tally.size > 1 || count < 2)) return null;
+  return views;
+}
