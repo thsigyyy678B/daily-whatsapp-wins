@@ -8,6 +8,7 @@ import { SponsoredControls, SponsoredTab } from "@/components/sponsored-access";
 import { DistrictSelect, SaveMoneyCommissions, SaveMoneyTab, SaveMoneyTag, SaveMoneyToggle, useSaveMoneyMembers } from "@/components/save-money-admin";
 import { SPONSORED_UNLOCK_SETTING, sponsoredUnlockMinimum } from "@/lib/sponsored-access";
 import { TOPUP_HOLD_SETTING } from "@/lib/wallet-rules";
+import { INSTANTO_DELAY_SETTING, instantoDelayHours } from "@/lib/instanto-delay";
 import { supabase } from "@/lib/supabase";
 import { BACKUP_HOLD_MS, getWashoutCandidates, isCleanupDue } from "@/lib/washout";
 import { DriveMedia } from "@/components/drive-media";
@@ -1202,7 +1203,7 @@ function SubmissionsTab() {
       <div className="flex flex-wrap gap-2">
         {([
           ["pending", "Manual review"],
-          ["held", "Pending 8h release"],
+          ["held", "Pending delayed release"],
           ["approved", "Auto-approved"],
           ["rejected", "Auto-rejected"],
         ] as const).map(([value, label]) => <button key={value} type="button" onClick={() => setResultFilter(value)} className={`rounded-full border px-4 py-1.5 text-sm font-semibold ${resultFilter === value ? "border-primary bg-primary text-primary-foreground" : "border-border bg-secondary/40 text-muted-foreground"}`}>{label} · {visibleRows.filter((a) => automaticSubmissionState(a) === value).length}</button>)}
@@ -1287,7 +1288,7 @@ function SubmissionsTab() {
                         AUTO CHECK · {review.passed ? "YES" : "NO"}
                       </span>
                       {a.verification_status && <span className={`rounded-full border px-3 py-1 text-xs font-bold ${a.status === "submitted" ? "border-amber-400/40 bg-amber-400/10 text-amber-300" : a.status === "approved" ? "border-primary/40 bg-primary/10 text-primary" : "border-destructive/40 bg-destructive/10 text-destructive-foreground"}`}>
-                        {a.status === "submitted" ? "8H HOLD" : a.status === "approved" ? "AUTO-APPROVED" : "AUTO-REJECTED"}
+                        {a.status === "submitted" ? "DELAYED RELEASE" : a.status === "approved" ? "AUTO-APPROVED" : "AUTO-REJECTED"}
                       </span>}
                     </div>
                   </div>
@@ -1789,6 +1790,22 @@ function SettingsTab() {
 
   return (
     <div className="space-y-6">
+
+      <Section title="Instanto Pro verification delay">
+        <Field label="Instanto Pro result and wallet credit delay">
+          <select className={inputCls} value={instantoDelayHours(s[INSTANTO_DELAY_SETTING])} onChange={(e) => upd(INSTANTO_DELAY_SETTING, Number(e.target.value))}>
+            <option value={0}>Instant</option>
+            <option value={1}>1 hour</option>
+            <option value={3}>3 hours</option>
+          </select>
+        </Field>
+        <button className="btn-premium mt-3" onClick={async () => {
+          const { error } = await supabase.rpc("dwc_set_instanto_delay" as any, { ...staffCreds(), p_hours: instantoDelayHours(s[INSTANTO_DELAY_SETTING]) } as any);
+          if (error) toast.error(isMissingFn(error) ? "Run the Instanto delay SQL update first." : error.message);
+          else { toast.success("Instanto Pro delay saved"); load(); }
+        }}>Save Instanto delay</button>
+        <p className="mt-3 text-xs text-muted-foreground">Applies to new Instanto Pro submissions. Regular users keep the 8-hour hold. Existing submitted proofs keep their release time.</p>
+      </Section>
 
       {/* NEW: Platform maintenance control */}
       <Section title="Platform maintenance">
