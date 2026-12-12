@@ -17,6 +17,7 @@ import { SaveMoneyPanel } from "@/components/save-money-panel";
 import { canSeeTask, smcAccess, type SmcCriterion } from "@/lib/save-money";
 import { isSponsoredActive, SPONSORED_UNLOCK_SETTING, sponsoredUnlockMinimum } from "@/lib/sponsored-access";
 import { readStatusViews, REUPLOAD_SCREENSHOT_MESSAGE } from "@/lib/proof-verification";
+import { instantoBenefit, useInstantoDelay } from "@/lib/instanto-delay";
 
 export const Route = createFileRoute("/dashboard")({
   head: () => ({
@@ -83,6 +84,7 @@ type CommissionListing = {
 
 function Dashboard() {
   const nav = useNavigate();
+  const instantoHours = useInstantoDelay();
 
   const [me, setMe] = useState<any>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -126,7 +128,7 @@ function Dashboard() {
 
     setMe(u);
 
-    // Release only results whose 8-hour hold has already elapsed; approval credits happen in the same database call.
+    // Release only due results; approval credits happen in the same database call.
     await supabase.rpc("dwc_release_due_verifications" as any, { p_username: s.username } as any);
 
     const { data: t } = await supabase
@@ -335,11 +337,11 @@ function Dashboard() {
             <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-primary/15 text-primary"><Zap className="h-6 w-6" /></div>
             <div>
               <h2 className="font-display text-xl font-bold text-primary">Upgrade to Instanto Pro</h2>
-              <p className="mt-1 text-sm text-muted-foreground">Get screenshots verified instantly and approved amounts credited instantly to your wallet. Contact admin to get Instanto Pro.</p>
+              <p className="mt-1 text-sm text-muted-foreground">Get {instantoBenefit(instantoHours)} with Instanto Pro. Contact admin to upgrade.</p>
             </div>
           </div>
           {adminWhatsApp ? <a
-            href={`https://wa.me/${adminWhatsApp}?text=${encodeURIComponent(`Hi Admin, I am ${me.name || "an earner"} (DWC ID: ${me.username}). I am interested in upgrading to Instanto Pro for instant screenshot verification and instant wallet credit. Please share the details.`)}`}
+            href={`https://wa.me/${adminWhatsApp}?text=${encodeURIComponent(`Hi Admin, I am ${me.name || "an earner"} (DWC ID: ${me.username}). I am interested in upgrading to Instanto Pro for ${instantoBenefit(instantoHours)}. Please share the details.`)}`}
             target="_blank"
             rel="noreferrer"
             className="btn-premium mt-4 w-full text-sm sm:w-auto"
@@ -424,7 +426,7 @@ function Dashboard() {
                         </span>
                       </div>
                       {a.status === "submitted" && a.verification_release_at && Date.parse(a.verification_release_at) > Date.now() && <div className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-xs text-amber-300">
-                        Thank you for submission. Your screenshot is being verified and the result will be available in about 8 hours. You can take other tasks now.
+                        Thank you for submission. Your result and any approved wallet credit will be released at {new Date(a.verification_release_at).toLocaleString()}. You can take other tasks now.
                       </div>}
                       {a.status === "approved" && a.verification_status === "approved" && <div className="mt-3 rounded-xl border border-primary/30 bg-primary/10 p-3 text-xs text-primary">
                         Your task was approved · ₹{Number(a.credited_amount ?? a.task?.payout ?? 0).toLocaleString("en-IN")} credited to your wallet.
@@ -1045,6 +1047,9 @@ function SubmitProof({
   onDone: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const instantoHours = useInstantoDelay(open);
+  const [releaseAt, setReleaseAt] = useState<string | null>(null);
+  const [showUpgrade, setShowUpgrade] = useState(false);
   const [screenshot, setScreenshot] = useState<File | null>(null);
   const [fileInputKey, setFileInputKey] = useState(0);
   const [proofUrl, setProofUrl] = useState("");
@@ -1125,6 +1130,9 @@ function SubmitProof({
         setResultReason(String(result.reject_reason ?? "Your task is rejected because the screenshot did not meet the task criteria."));
         setPhase("rejected");
       } else {
+        setReleaseAt(result.release_at ?? null);
+        const { data: user } = await supabase.from("app_users").select("instanto_pro").eq("username", session.username).maybeSingle();
+        setShowUpgrade(user?.instanto_pro !== true);
         setPhase("held");
       }
     } catch (cause) {
@@ -1190,8 +1198,8 @@ function SubmitProof({
           {phase === "held" && <div className="py-6 text-center" role="status">
             <CheckCircle2 className="mx-auto h-16 w-16 text-primary" />
             <h4 className="mt-4 font-display text-xl font-bold">Thank you for submission</h4>
-            <p className="mt-3 text-sm text-muted-foreground">Your screenshot is being verified and will be verified in about 8 hours. You can take other tasks now.</p>
-            <p className="mt-3 text-xs text-primary">Upgrade to Instanto Pro to get instant verification and instant wallet credit.</p>
+            <p className="mt-3 text-sm text-muted-foreground">Your screenshot is being verified. Your result and any approved wallet credit will be released {releaseAt ? `at ${new Date(releaseAt).toLocaleString()}` : "at the scheduled release time"}. You can take other tasks now.</p>
+            {showUpgrade && <p className="mt-3 text-xs text-primary">Upgrade to Instanto Pro to get {instantoBenefit(instantoHours)}.</p>}
             <button onClick={finish} className="btn-premium mt-6 w-full">Got it</button>
           </div>}
 
@@ -1229,6 +1237,7 @@ function Modal({
     document.body
   );
 }
+
 
 
 
