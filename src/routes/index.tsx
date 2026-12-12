@@ -3,6 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
 import { supabase } from "@/lib/supabase";
+import { instantoBenefit, useInstantoDelay } from "@/lib/instanto-delay";
 import { DriveMedia } from "@/components/drive-media";
 import {
   ArrowRight, ArrowUpRight, BadgeCheck, Coins, Eye, Gift,
@@ -54,6 +55,7 @@ function useCarousel() {
 
 function Home() {
   const { images, index, setIndex } = useCarousel();
+  const instantoHours = useInstantoDelay();
 
   return (
     <PageShell>
@@ -468,7 +470,7 @@ function Home() {
               },
               {
                 q: "When does the money arrive?",
-                a: "Once automated system verification approves your submission, the payout is credited to your wallet. Instanto Pro is instant; regular verification is released after about 8 hours.",
+                a: `Once automated system verification approves your submission, the payout is credited to your wallet. Instanto Pro offers ${instantoBenefit(instantoHours)}; regular verification is released after about 8 hours.`,
               },
               {
                 q: "What if my task is rejected?",
@@ -631,3 +633,4 @@ function Home() {
     </PageShell>
   );
 }
+
