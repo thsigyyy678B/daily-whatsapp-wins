@@ -1139,8 +1139,6 @@ function SubmissionsTab() {
   const [userFlags, setUserFlags] = useState<Record<string, any>>({});
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<AdminFilter>("all");
-  const [group, setGroup] = useState<"free" | "paid">("free");
-  const [check, setCheck] = useState<"yes" | "no">("yes");
   const [resultFilter, setResultFilter] = useState<"pending" | "held" | "approved" | "rejected">("pending");
 
   const load = async () => {
@@ -1190,16 +1188,14 @@ function SubmissionsTab() {
     .sort((a, b) => Number(userFlags[b.user_username]?.admin_tag === "most_success") - Number(userFlags[a.user_username]?.admin_tag === "most_success"));
 
   const resultRows = visibleRows.filter((a) => automaticSubmissionState(a) === resultFilter);
-  const groupedRows = resultRows
-    .filter((a) => (a.task?.type === "paid" ? "paid" : "free") === group)
-    .filter((a) => submissionReview(a).passed === (check === "yes"));
+  const groupedRows = resultRows;
 
   return (
     <div className="space-y-4">
       <ArchiveBar />
       <SearchBox value={q} onChange={setQ} placeholder="Search username, task, tag, premium or date" />
       <AdminFilterChips value={filter} onChange={setFilter} />
-      <div className="text-sm text-muted-foreground">{groupedRows.length} submissions in this view · Automatic results and 8-hour holds included</div>
+      <div className="text-sm text-muted-foreground">{groupedRows.length} submissions in this view</div>
       <div className="flex flex-wrap gap-2">
         {([
           ["pending", "Manual review"],
@@ -1208,39 +1204,8 @@ function SubmissionsTab() {
           ["rejected", "Auto-rejected"],
         ] as const).map(([value, label]) => <button key={value} type="button" onClick={() => setResultFilter(value)} className={`rounded-full border px-4 py-1.5 text-sm font-semibold ${resultFilter === value ? "border-primary bg-primary text-primary-foreground" : "border-border bg-secondary/40 text-muted-foreground"}`}>{label} · {visibleRows.filter((a) => automaticSubmissionState(a) === value).length}</button>)}
       </div>
-      <div className="flex flex-wrap gap-2">
-        {(["free", "paid"] as const).map((taskType) => {
-          const count = resultRows.filter((a) => (a.task?.type === "paid" ? "paid" : "free") === taskType).length;
-          return (
-            <button
-              key={taskType}
-              type="button"
-              onClick={() => setGroup(taskType)}
-              className={`rounded-full border px-4 py-1.5 text-sm font-semibold transition ${group === taskType ? "border-primary bg-primary text-primary-foreground" : "border-border bg-secondary/40 text-muted-foreground"}`}
-            >
-              {taskType === "free" ? "Free" : "Sponsored (Paid)"} · {count}
-            </button>
-          );
-        })}
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {(["yes", "no"] as const).map((value) => {
-          const passed = value === "yes";
-          const count = resultRows.filter((a) => (a.task?.type === "paid" ? "paid" : "free") === group && submissionReview(a).passed === passed).length;
-          return (
-            <button
-              key={value}
-              type="button"
-              onClick={() => setCheck(value)}
-              className={`rounded-full border px-4 py-1.5 text-sm font-semibold transition ${check === value ? (passed ? "border-primary bg-primary text-primary-foreground" : "border-destructive bg-destructive text-destructive-foreground") : "border-border bg-secondary/40 text-muted-foreground"}`}
-            >
-              AUTO CHECK · {passed ? "YES" : "NO"} · {count}
-            </button>
-          );
-        })}
-      </div>
       <section className="space-y-3 rounded-3xl border border-border p-4">
-        <h2 className="font-display text-xl font-bold">{group === "free" ? "Free task submissions" : "Sponsored (Paid) task submissions"} · AUTO CHECK {check === "yes" ? "YES" : "NO"}</h2>
+        <h2 className="font-display text-xl font-bold">Submissions</h2>
       <div className="grid gap-4 md:grid-cols-2">
         {groupedRows.map((a) => {
           const review = submissionReview(a);
@@ -1280,13 +1245,13 @@ function SubmissionsTab() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="rounded-full border border-border bg-secondary/60 px-3 py-1 text-xs font-semibold">₹{a.task?.payout ?? 0} payout</span>
                       {a.task?.type === "paid" && <span className="rounded-full border border-primary/40 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">₹{a.task?.unlock_amount ?? 0} unlock</span>}
-                      <span className={`rounded-full border px-3 py-1 text-xs font-bold ${
+                      {!a.verification_status && <span className={`rounded-full border px-3 py-1 text-xs font-bold ${
                         review.passed
                           ? "border-primary/40 bg-primary/10 text-primary"
                           : "border-destructive/40 bg-destructive/10 text-destructive-foreground"
                       }`}>
                         AUTO CHECK · {review.passed ? "YES" : "NO"}
-                      </span>
+                      </span>}
                       {a.verification_status && <span className={`rounded-full border px-3 py-1 text-xs font-bold ${a.status === "submitted" ? "border-amber-400/40 bg-amber-400/10 text-amber-300" : a.status === "approved" ? "border-primary/40 bg-primary/10 text-primary" : "border-destructive/40 bg-destructive/10 text-destructive-foreground"}`}>
                         {a.status === "submitted" ? "DELAYED RELEASE" : a.status === "approved" ? "AUTO-APPROVED" : "AUTO-REJECTED"}
                       </span>}
