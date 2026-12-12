@@ -63,10 +63,10 @@ function scanCanvas(image: ImageBitmap | HTMLImageElement, inverted: boolean, bo
   const height = "naturalHeight" in image ? image.naturalHeight : image.height;
   if (!width || !height) throw new Error("Invalid screenshot dimensions");
 
-  // Start with the footer's bottom-left 15%; expand for enlarged screenshots.
+  // Scan the full footer width (views can sit left or centre); expand for enlarged screenshots.
   const sourceX = 0;
   const sourceY = Math.floor(height * (1 - bottomFraction));
-  const sourceWidth = Math.max(1, Math.floor(width * 0.55));
+  const sourceWidth = Math.max(1, width);
   const sourceHeight = Math.max(1, height - sourceY);
   const targetWidth = Math.min(1400, Math.max(700, sourceWidth * 2));
   const scale = targetWidth / sourceWidth;
