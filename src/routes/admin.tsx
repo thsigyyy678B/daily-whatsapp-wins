@@ -1965,6 +1965,7 @@ function SubAdminTab() {
   const [password, setP] = useState("");
   const [allowedTab, setT] = useState<string>(SUB_ADMIN_TABS[0]);
   const [busy, setBusy] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; username: string } | null>(null);
 
   const load = useCallback(async () => {
     const { data, error } = await supabase.from("sub_admins").select("id,username,allowed_tab").order("created_at");
@@ -1998,10 +1999,10 @@ function SubAdminTab() {
   }
 
   async function remove(id: string) {
-    if (!confirm("Delete this sub admin?")) return;
     const { error } = await supabase.from("sub_admins").delete().eq("id", id);
     if (error) toast.error(error.message);
     else { toast.success("Sub admin deleted"); load(); }
+    setPendingDelete(null);
   }
 
   return (
@@ -2022,7 +2023,15 @@ function SubAdminTab() {
               <div className="truncate font-semibold">@{s.username}</div>
               <div className="text-xs text-muted-foreground">Access: {s.allowed_tab}</div>
             </div>
-            <button onClick={() => remove(s.id)} className="btn-soft shrink-0 text-red-400">Delete</button>
+            {pendingDelete?.id === s.id ? (
+              <div className="flex shrink-0 items-center gap-2">
+                <span className="text-xs font-semibold">Delete this sub admin?</span>
+                <button onClick={() => remove(s.id)} className="btn-premium text-red-400">Yes, delete</button>
+                <button onClick={() => setPendingDelete(null)} className="btn-soft">Cancel</button>
+              </div>
+            ) : (
+              <button onClick={() => setPendingDelete({ id: s.id, username: s.username })} className="btn-soft shrink-0 text-red-400">Delete</button>
+            )}
           </div>
         ))}
       </div>
