@@ -1,29 +1,51 @@
-import assert from "node:assert/strict";
-import { describe, it } from "node:test";
-import { driveAccessCandidates, isDriveLinkPublic } from "./drive-access";
+const DRIVE_FILE_ID_PATTERN = /^[-\w]+$/;
 
-const link = "https://drive.google.com/file/d/abc_123-XYZ/view?usp=sharing";
+export function driveAccessCandidates(link: string): string[] {
+  let url: URL;
+  try {
+    url = new URL(link);
+  } catch {
+    return [];
+  }
 
-describe("public Drive proof access", () => {
-  it("accepts a correct public link when any Google image endpoint loads", async () => {
-    for (const reachable of [0, 1, 2]) {
-      const accessible = await isDriveLinkPublic(link, async (url) => url === driveAccessCandidates(link)[reachable]);
-      assert.equal(accessible, true);
+  if (url.hostname !== "drive.google.com" || url.protocol !== "https:") {
+    return [];
+  }
+
+  const pathMatch = url.pathname.match(/\/file\/d\/([^/]+)/);
+  const fileId = pathMatch?.[1] ?? url.searchParams.get("id");
+  if (!fileId || !DRIVE_FILE_ID_PATTERN.test(fileId)) {
+    return [];
+  }
+
+  return [
+    `https://drive.google.com/uc?export=view&id=${encodeURIComponent(fileId)}`,
+    `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w1000`,
+    `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}`,
+  ];
+}
+
+function imageLoads(url: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () => resolve(true);
+    image.onerror = () => resolve(false);
+    image.src = url;
+  });
+}
+
+export async function isDriveLinkPublic(
+  link: string,
+  loadImage: (url: string) => Promise<boolean> = imageLoads,
+): Promise<boolean> {
+  for (const candidate of driveAccessCandidates(link)) {
+    try {
+      if (await loadImage(candidate)) {
+        return true;
+      }
+    } catch {
+      // A failed endpoint should not prevent trying the other public image URLs.
     }
-  });
-
-  it("rejects the link only when every public image endpoint fails", async () => {
-    assert.equal(await isDriveLinkPublic(link, async () => false), false);
-    assert.equal(await isDriveLinkPublic(link, async () => { throw new Error("load error"); }), false);
-  });
-
-  it("does not attempt to load a link without a Drive file id", async () => {
-    let attempts = 0;
-    const accessible = await isDriveLinkPublic("https://example.com/proof.png", async () => {
-      attempts += 1;
-      return true;
-    });
-    assert.equal(accessible, false);
-    assert.equal(attempts, 0);
-  });
-});
+  }
+  return false;
+}
