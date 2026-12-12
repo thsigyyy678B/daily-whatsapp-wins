@@ -8,7 +8,7 @@ import { getSession } from "@/lib/session";
 import { isMissingFn } from "@/lib/secure";
 import { toast } from "sonner";
 import { Field, inputCls } from "./login";
-import { Download, Eye, Wallet, MessageCircle, Wrench } from "lucide-react";
+import { CheckCircle2, Download, Eye, Wallet, MessageCircle, ScanLine, Wrench, Zap } from "lucide-react";
 import { DriveMedia } from "@/components/drive-media";
 import { driveToDownload } from "@/lib/supabase";
 import { isCommissionSalePackage } from "@/lib/commission-sale";
@@ -16,6 +16,7 @@ import { isPremiumActive } from "@/lib/limits";
 import { SaveMoneyPanel } from "@/components/save-money-panel";
 import { canSeeTask, smcAccess, type SmcCriterion } from "@/lib/save-money";
 import { isSponsoredActive, SPONSORED_UNLOCK_SETTING, sponsoredUnlockMinimum } from "@/lib/sponsored-access";
+import { readStatusViews, REUPLOAD_SCREENSHOT_MESSAGE } from "@/lib/proof-verification";
 
 export const Route = createFileRoute("/dashboard")({
   head: () => ({
@@ -45,6 +46,8 @@ type Task = {
   commission_sale?: boolean;
   commission_phone?: string | null;
   commission_percent?: number | null;
+  run_number?: number;
+  rescheduled_at?: string | null;
 };
 
 type Assign = {
@@ -54,6 +57,11 @@ type Assign = {
   whatsapp_number: string;
   assigned_at: string;
   reject_reason?: string | null;
+  task_run?: number;
+  verification_status?: "approved" | "rejected" | null;
+  verification_release_at?: string | null;
+  scanned_views?: number | null;
+  credited_amount?: number | null;
   task?: Task;
 };
 
@@ -81,6 +89,7 @@ function Dashboard() {
   const [mine, setMine] = useState<Assign[]>([]);
   const [maxFree, setMaxFree] = useState(2);
   const [upi, setUpi] = useState("");
+  const [adminWhatsApp, setAdminWhatsApp] = useState("");
   const [takers, setTakers] = useState<Record<string, number>>({});
   const [maintenanceMode, setMaintenanceMode] = useState(false);
   const [unlockMinimum, setUnlockMinimum] = useState<number | null>(null);
@@ -117,6 +126,9 @@ function Dashboard() {
 
     setMe(u);
 
+    // Release only results whose 8-hour hold has already elapsed; approval credits happen in the same database call.
+    await supabase.rpc("dwc_release_due_verifications" as any, { p_username: s.username } as any);
+
     const { data: t } = await supabase
       .from("tasks")
       .select("*")
@@ -145,11 +157,13 @@ function Dashboard() {
     // Active takers count
     const { data: counts } = await supabase
       .from("task_assignments")
-      .select("task_id,status")
+      .select("task_id,status,task_run")
       .in("status", ["assigned", "submitted"]);
 
     const map: Record<string, number> = {};
+    const taskRuns = new Map((t ?? []).map((task: any) => [String(task.id), Number(task.run_number ?? 0)]));
     (counts || []).forEach((row: any) => {
+      if (Number(row.task_run ?? 0) !== (taskRuns.get(String(row.task_id)) ?? 0)) return;
       map[row.task_id] = (map[row.task_id] || 0) + 1;
     });
     setTakers(map);
@@ -158,7 +172,7 @@ function Dashboard() {
     const { data: settings } = await supabase
       .from("settings")
       .select("key,value")
-      .in("key", ["free_tasks_per_24h", "max_free_tasks", "upi_id", "maintenance_mode", SPONSORED_UNLOCK_SETTING]);
+      .in("key", ["free_tasks_per_24h", "max_free_tasks", "upi_id", "admin_whatsapp_number", "maintenance_mode", SPONSORED_UNLOCK_SETTING]);
 
     setUnlockMinimum(sponsoredUnlockMinimum(settings?.find((r) => r.key === SPONSORED_UNLOCK_SETTING)?.value));
     settings?.forEach((r) => {
@@ -170,6 +184,9 @@ function Dashboard() {
       }
       if (r.key === "maintenance_mode") {
         setMaintenanceMode(r.value === true || r.value === "true");
+      }
+      if (r.key === "admin_whatsapp_number") {
+        setAdminWhatsApp(String(r.value ?? "").replace(/[^0-9]/g, ""));
       }
     });
 
@@ -211,6 +228,16 @@ function Dashboard() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    const due = mine
+      .filter((assignment) => assignment.status === "submitted" && assignment.verification_release_at)
+      .map((assignment) => Date.parse(assignment.verification_release_at ?? ""))
+      .filter((time) => Number.isFinite(time) && time > Date.now());
+    if (!due.length) return;
+    const timer = window.setTimeout(() => { void load(); }, Math.min(Math.max(0, Math.min(...due) - Date.now()) + 300, 2147483647));
+    return () => window.clearTimeout(timer);
+  }, [mine, load]);
 
   useEffect(() => {
     const expiry = Date.parse(me?.sponsored_expires_at ?? "");
@@ -303,6 +330,22 @@ function Dashboard() {
           </div>
         </div>
 
+        {me && me.instanto_pro !== true && <div className="mb-6 rounded-3xl border border-primary/30 bg-primary/10 p-5">
+          <div className="flex items-start gap-3">
+            <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-primary/15 text-primary"><Zap className="h-6 w-6" /></div>
+            <div>
+              <h2 className="font-display text-xl font-bold text-primary">Upgrade to Instanto Pro</h2>
+              <p className="mt-1 text-sm text-muted-foreground">Get screenshots verified instantly and approved amounts credited instantly to your wallet. Contact admin to get Instanto Pro.</p>
+            </div>
+          </div>
+          {adminWhatsApp ? <a
+            href={`https://wa.me/${adminWhatsApp}?text=${encodeURIComponent(`Hi Admin, I am ${me.name || "an earner"} (DWC ID: ${me.username}). I am interested in upgrading to Instanto Pro for instant screenshot verification and instant wallet credit. Please share the details.`)}`}
+            target="_blank"
+            rel="noreferrer"
+            className="btn-premium mt-4 w-full text-sm sm:w-auto"
+          ><MessageCircle className="h-4 w-4" />Contact Admin to Upgrade</a> : <p className="mt-3 text-xs text-muted-foreground">Contact admin to upgrade.</p>}
+        </div>}
+
         {me?.admin_tag === "most_success" && (
           <div className="mb-6 rounded-2xl border border-primary/40 bg-primary/10 p-4">
             <div className="font-display text-sm font-bold text-primary">⭐ Star Performer — you're doing well!</div>
@@ -380,6 +423,12 @@ function Dashboard() {
                           {a.status}
                         </span>
                       </div>
+                      {a.status === "submitted" && a.verification_release_at && Date.parse(a.verification_release_at) > Date.now() && <div className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-xs text-amber-300">
+                        Thank you for submission. Your screenshot is being verified and the result will be available in about 8 hours. You can take other tasks now.
+                      </div>}
+                      {a.status === "approved" && a.verification_status === "approved" && <div className="mt-3 rounded-xl border border-primary/30 bg-primary/10 p-3 text-xs text-primary">
+                        Your task was approved · ₹{Number(a.credited_amount ?? a.task?.payout ?? 0).toLocaleString("en-IN")} credited to your wallet.
+                      </div>}
                       {a.status === "rejected" && (
                         <div className="mt-3 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive-foreground">
                           <span className="font-semibold">Reason for rejection: </span>
@@ -690,7 +739,8 @@ function TaskCard({
   const [phone, setPhone] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const assign = myAssigns.find((a) => a.task_id === task.id);
+  const currentRun = Number(task.run_number ?? 0);
+  const assign = myAssigns.find((a) => a.task_id === task.id && Number(a.task_run ?? 0) === currentRun);
   const hasCapacity = (task.max_takers || 0) > 0;
   const full = hasCapacity && takenCount >= task.max_takers;
   const ended = Boolean(task.ends_at) && new Date(task.ends_at as string).getTime() <= Date.now();
@@ -792,6 +842,7 @@ function TaskCard({
             whatsapp_number: phone.trim(),
             unlock_transaction_id: null,
             status: "assigned",
+            task_run: currentRun,
           });
 
       if (error) {
@@ -994,108 +1045,164 @@ function SubmitProof({
   onDone: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [screenshot, setScreenshot] = useState<File | null>(null);
+  const [fileInputKey, setFileInputKey] = useState(0);
   const [proofUrl, setProofUrl] = useState("");
   const [views, setViews] = useState("");
   const [loading, setLoading] = useState(false);
+  const [phase, setPhase] = useState<"form" | "scanning" | "success" | "held" | "rejected">("form");
+  const [progressMessage, setProgressMessage] = useState("Verifying screenshot…");
+  const [progress, setProgress] = useState(0);
+  const [formError, setFormError] = useState("");
+  const [resultReason, setResultReason] = useState("");
+  const [credited, setCredited] = useState(0);
 
   const assigned = new Date(assign.assigned_at).getTime();
   const elapsedHours = (Date.now() - assigned) / (1000 * 60 * 60);
-
   const canSubmit = elapsedHours >= 18 && elapsedHours <= 24;
 
+  function finish() {
+    setOpen(false);
+    setPhase("form");
+    setScreenshot(null);
+    setProofUrl("");
+    setViews("");
+    setFormError("");
+    onDone();
+  }
+
   async function submit() {
-    if (!proofUrl.trim() || !views.trim()) {
-      toast.error("Provide Google Drive proof URL and views count");
+    const enteredViews = Number(views);
+    if (!screenshot) { setFormError("Upload your status screenshot first"); return; }
+    if (!proofUrl.trim() || !views.trim() || !Number.isInteger(enteredViews) || enteredViews < 0) {
+      setFormError("Provide the Google Drive proof URL and a valid views count");
       return;
     }
+    const session = getSession();
+    if (!session || session.role !== "user") { toast.error("Please log in again"); return; }
 
     setLoading(true);
+    setPhase("scanning");
+    setProgress(0);
+    setProgressMessage("Verifying screenshot…");
+    setFormError("");
+    try {
+      // OCR is deliberately local: only the Drive link and extracted numbers leave the browser.
+      const scannedViews = await readStatusViews(screenshot, (message, value) => {
+        setProgressMessage(message);
+        setProgress(value);
+      });
+      setScreenshot(null);
+      setFileInputKey((key) => key + 1);
+      if (scannedViews === null) {
+        setPhase("form");
+        setFormError(REUPLOAD_SCREENSHOT_MESSAGE);
+        toast.error(REUPLOAD_SCREENSHOT_MESSAGE);
+        return;
+      }
 
-    // Existing task_assignments proof submission remains available during maintenance.
-    const { error } = await supabase
-      .from("task_assignments")
-      .update({
-        proof_image_url: proofUrl.trim(),
-        views: Number(views) || 0,
-        status: "submitted",
-        submitted_at: new Date().toISOString(),
-      })
-      .eq("id", assign.id);
-
-    setLoading(false);
-
-    if (error) {
-      toast.error(error.message);
-    } else {
-      toast.success("Proof submitted! Waiting for admin approval.");
-      setOpen(false);
-      onDone();
+      setProgressMessage("Checking views and submission time…");
+      setProgress(0.96);
+      const { data, error } = await supabase.rpc("dwc_submit_auto_proof" as any, {
+        p_assignment_id: String(assign.id),
+        p_username: session.username,
+        p_proof_url: proofUrl.trim(),
+        p_views: enteredViews,
+        p_scanned_views: scannedViews,
+      } as any);
+      if (error) {
+        setPhase("form");
+        toast.error(isMissingFn(error) ? "Automatic verification is being set up. Please try again later." : error.message);
+        return;
+      }
+      const result = (Array.isArray(data) ? data[0] : data) as any;
+      if (!result) throw new Error("Missing verification result");
+      setProgress(1);
+      if (result.status === "approved") {
+        setCredited(Number(result.credited_amount ?? assign.task?.payout ?? 0));
+        setPhase("success");
+      } else if (result.status === "rejected") {
+        setResultReason(String(result.reject_reason ?? "Your task is rejected because the screenshot did not meet the task criteria."));
+        setPhase("rejected");
+      } else {
+        setPhase("held");
+      }
+    } catch (cause) {
+      // An unreadable, cropped, oversized or unsupported image always gets the safe re-upload path.
+      setPhase("form");
+      setScreenshot(null);
+      setFileInputKey((key) => key + 1);
+      setFormError(REUPLOAD_SCREENSHOT_MESSAGE);
+      toast.error(cause instanceof Error && cause.message === "Missing verification result" ? "Verification could not be completed. Please try again." : REUPLOAD_SCREENSHOT_MESSAGE);
+    } finally {
+      setLoading(false);
     }
   }
 
   return (
     <>
-      <button
-        onClick={() => setOpen(true)}
-        className="btn-premium w-full text-xs"
-      >
-        Submit Proof
-      </button>
+      <button onClick={() => setOpen(true)} className="btn-premium w-full text-xs">Submit Proof</button>
 
-      {open && (
-        <Modal onClose={() => setOpen(false)}>
-          <div className="space-y-4">
-            <h3 className="text-lg font-bold">Submit Views Proof</h3>
+      {open && <Modal onClose={() => { if (!loading) { if (phase === "form") setOpen(false); else finish(); } }}>
+        <div className="space-y-4">
+          <h3 className="text-lg font-bold">Submit Views Proof</h3>
 
-            {!canSubmit && (
-              <div className="rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-xs text-amber-400">
-                Note: Proof submission is typically allowed between 18–24 hours
-                after taking task (currently {elapsedHours.toFixed(1)}h).
-              </div>
-            )}
+          {phase === "scanning" && <div className="py-8 text-center" role="status" aria-live="polite">
+            <div className="mx-auto grid h-16 w-16 place-items-center rounded-2xl border border-primary/40 bg-primary/10 text-primary"><ScanLine className="h-8 w-8 animate-pulse" /></div>
+            <h4 className="mt-5 font-display text-xl font-bold">Verifying screenshot…</h4>
+            <p className="mt-2 text-sm text-muted-foreground">{progressMessage}</p>
+            <div className="mt-5 h-2 overflow-hidden rounded-full bg-secondary"><div className="h-full rounded-full bg-primary transition-all" style={{ width: `${Math.round(progress * 100)}%` }} /></div>
+            <p className="mt-3 text-xs text-muted-foreground">Checking status screenshot securely in your browser. Your photo is not saved on our server.</p>
+          </div>}
+
+          {phase === "form" && <>
+            {!canSubmit && <div className="rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-xs text-amber-400">
+              Note: Proof submission is typically allowed between 18–24 hours after taking task (currently {elapsedHours.toFixed(1)}h).
+            </div>}
+            {formError && <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-sm font-semibold text-destructive-foreground">{formError}</div>}
+
+            <Field label="1. Upload the same status screenshot">
+              <input key={fileInputKey} type="file" accept="image/*" className={inputCls} onChange={(event) => { setScreenshot(event.target.files?.[0] ?? null); setFormError(""); }} />
+              <p className="mt-1 text-xs text-muted-foreground">Used only for instant browser verification. The photo is not uploaded or saved on our server.</p>
+            </Field>
 
             <div className="rounded-xl border border-border bg-card/40 p-3 text-xs text-muted-foreground">
-              <div className="font-semibold text-foreground">
-                How to get screenshot link:
-              </div>
-              1. Take screenshot of status views at 24h
-              <br />
-              2. Upload to Google Drive
-              <br />
-              3. Share → Anyone with link → Viewer
-              <br />
-              4. Paste link below
+              <div className="font-semibold text-foreground">2. Get the Google Drive screenshot link:</div>
+              Upload the same screenshot to Google Drive → Share → Anyone with link → Viewer → paste the link below. Only this Drive link is stored as proof.
             </div>
-
             <Field label="Google Drive Screenshot Link">
-              <input
-                className={inputCls}
-                placeholder="https://drive.google.com/file/d/..."
-                value={proofUrl}
-                onChange={(e) => setProofUrl(e.target.value)}
-              />
+              <input className={inputCls} placeholder="https://drive.google.com/file/d/..." value={proofUrl} onChange={(event) => setProofUrl(event.target.value)} />
             </Field>
-
-            <Field label="Total Views Count (matching screenshot)">
-              <input
-                type="number"
-                className={inputCls}
-                placeholder="e.g. 150"
-                value={views}
-                onChange={(e) => setViews(e.target.value)}
-              />
+            <Field label="3. Total Views Count (matching screenshot)">
+              <input type="number" min={0} className={inputCls} placeholder="e.g. 150" value={views} onChange={(event) => setViews(event.target.value)} />
             </Field>
+            <button onClick={submit} disabled={loading} className="btn-premium w-full"><ScanLine className="h-4 w-4" />Verify Screenshot & Submit</button>
+          </>}
 
-            <button
-              onClick={submit}
-              disabled={loading}
-              className="btn-premium w-full"
-            >
-              {loading ? "Submitting..." : "Send for Approval"}
-            </button>
-          </div>
-        </Modal>
-      )}
+          {phase === "success" && <div className="py-6 text-center" role="status">
+            <CheckCircle2 className="mx-auto h-20 w-20 text-primary" />
+            <h4 className="mt-4 font-display text-2xl font-bold text-primary">Verification successful!</h4>
+            <p className="mt-3 text-lg"><span className="font-bold text-primary">₹{credited.toLocaleString("en-IN")} ✓</span> credited to your wallet</p>
+            <p className="mt-2 text-xs text-muted-foreground">Instanto Pro verification and wallet credit completed instantly.</p>
+            <button onClick={finish} className="btn-premium mt-6 w-full">Done</button>
+          </div>}
+
+          {phase === "held" && <div className="py-6 text-center" role="status">
+            <CheckCircle2 className="mx-auto h-16 w-16 text-primary" />
+            <h4 className="mt-4 font-display text-xl font-bold">Thank you for submission</h4>
+            <p className="mt-3 text-sm text-muted-foreground">Your screenshot is being verified and will be verified in about 8 hours. You can take other tasks now.</p>
+            <p className="mt-3 text-xs text-primary">Upgrade to Instanto Pro to get instant verification and instant wallet credit.</p>
+            <button onClick={finish} className="btn-premium mt-6 w-full">Got it</button>
+          </div>}
+
+          {phase === "rejected" && <div className="py-6 text-center" role="alert">
+            <ScanLine className="mx-auto h-16 w-16 text-destructive" />
+            <h4 className="mt-4 font-display text-xl font-bold text-destructive-foreground">Task rejected</h4>
+            <p className="mt-3 rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm">{resultReason}</p>
+            <button onClick={finish} className="btn-premium mt-6 w-full">OK</button>
+          </div>}
+        </div>
+      </Modal>}
     </>
   );
 }
