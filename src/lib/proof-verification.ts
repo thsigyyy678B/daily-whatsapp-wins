@@ -32,8 +32,12 @@ export function proofVerdict(input: {
 export function extractStatusViews(text: string): number | null {
   const counts = new Set<number>();
   for (const line of text.split(/\n+/)) {
-    const match = line.trim().match(/^(?:👁\uFE0F?\s*)?(\d{1,7}|\d{1,3}(?:,\d{3}){1,2})\s*(?:views?|vw)?$/i);
-    if (match?.[1]) counts.add(Number(match[1].replace(/,/g, "")));
+    const match = line.trim().match(/^(👁\uFE0F?\s*)?(\d{1,7}|\d{1,3}(?:,\d{3}){1,2})\s*(views?|vw)?$/i);
+    if (!match?.[2]) continue;
+    const digits = match[2].replace(/,/g, "");
+    // Unlabelled five-digit chunks can be poster contact numbers, not views.
+    if (digits.length >= 5 && !match[1] && !match[3]) continue;
+    counts.add(Number(digits));
   }
   return counts.size === 1 ? [...counts][0] ?? null : null;
 }
@@ -59,7 +63,7 @@ function scanCanvas(image: ImageBitmap | HTMLImageElement, inverted: boolean, bo
   const height = "naturalHeight" in image ? image.naturalHeight : image.height;
   if (!width || !height) throw new Error("Invalid screenshot dimensions");
 
-  // Start with the bottom-left 20%; expand only when neither pass finds a count.
+  // Start with the footer's bottom-left 15%; expand for enlarged screenshots.
   const sourceX = 0;
   const sourceY = Math.floor(height * (1 - bottomFraction));
   const sourceWidth = Math.max(1, Math.floor(width * 0.55));
@@ -114,7 +118,7 @@ export async function readStatusViews(file: File, onProgress?: (message: string,
     });
     try {
       await worker.setParameters({ tessedit_char_whitelist: "0123456789, viewsVIEWvw" });
-      for (const bottomFraction of [0.2, 0.3]) {
+      for (const bottomFraction of [0.15, 0.2, 0.3]) {
         const readings: number[] = [];
         for (const inverted of [false, true]) {
           const canvas = scanCanvas(image, inverted, bottomFraction);
