@@ -16,7 +16,7 @@ import { isPremiumActive } from "@/lib/limits";
 import { SaveMoneyPanel } from "@/components/save-money-panel";
 import { canSeeTask, smcAccess, type SmcCriterion } from "@/lib/save-money";
 import { isSponsoredActive, SPONSORED_UNLOCK_SETTING, sponsoredUnlockMinimum } from "@/lib/sponsored-access";
-import { readStatusViews, REUPLOAD_SCREENSHOT_MESSAGE } from "@/lib/proof-verification";
+import { proofVerdict, readStatusViews, REUPLOAD_SCREENSHOT_MESSAGE } from "@/lib/proof-verification";
 import { instantoBenefit, useInstantoDelay } from "@/lib/instanto-delay";
 
 export const Route = createFileRoute("/dashboard")({
@@ -1086,6 +1086,11 @@ function SubmitProof({
     const session = getSession();
     if (!session || session.role !== "user") { toast.error("Please log in again"); return; }
 
+    // Criteria first: a failing time window or entered count skips the scan and is
+    // sent without a scan so the database records the same rejection (delay unchanged).
+    const requiredViews = Number(assign.task?.required_views ?? 0);
+    const preCheck = proofVerdict({ assignedAt: assign.assigned_at, enteredViews, scannedViews: requiredViews, requiredViews });
+
     setLoading(true);
     setPhase("scanning");
     setProgress(0);
@@ -1093,7 +1098,7 @@ function SubmitProof({
     setFormError("");
     try {
       // OCR is deliberately local: only the Drive link and extracted numbers leave the browser.
-      const scannedViews = await readStatusViews(screenshot, (message, value) => {
+      const scannedViews = !preCheck.approved ? requiredViews : await readStatusViews(screenshot, (message, value) => {
         setProgressMessage(message);
         setProgress(value);
       });
@@ -1237,7 +1242,6 @@ function Modal({
     document.body
   );
 }
-
 
 
 
