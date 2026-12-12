@@ -18,6 +18,7 @@ import { canSeeTask, smcAccess, type SmcCriterion } from "@/lib/save-money";
 import { isSponsoredActive, SPONSORED_UNLOCK_SETTING, sponsoredUnlockMinimum } from "@/lib/sponsored-access";
 import { canRequestManualReview, proofVerdict, readStatusViews, REUPLOAD_SCREENSHOT_MESSAGE } from "@/lib/proof-verification";
 import { instantoBenefit, useInstantoDelay } from "@/lib/instanto-delay";
+import { isDriveLinkPublic } from "@/lib/drive-access";
 
 export const Route = createFileRoute("/dashboard")({
   head: () => ({
@@ -1140,10 +1141,22 @@ function SubmitProof({
     setFormError("");
     try {
       // OCR is deliberately local: only the Drive link and extracted numbers leave the browser.
-      const scannedViews = !preCheck.approved ? requiredViews : await readStatusViews(screenshot, (message, value) => {
-        setProgressMessage(message);
-        setProgress(value);
-      }, { enteredViews, requiredViews }).catch(() => null);
+      // Failing time/view criteria keeps its original verdict and skips both network and image scans.
+      let linkPublic = true;
+      let scannedViews: number | null = requiredViews;
+      if (preCheck.approved) {
+        setProgressMessage("Checking Google Drive link…");
+        setProgress(0.05);
+        linkPublic = await isDriveLinkPublic(proofUrl);
+        if (linkPublic) {
+          scannedViews = await readStatusViews(screenshot, (message, value) => {
+            setProgressMessage(message);
+            setProgress(value);
+          }, { enteredViews, requiredViews }).catch(() => null);
+        } else {
+          scannedViews = 0;
+        }
+      }
       setScreenshot(null);
       setFileInputKey((key) => key + 1);
       if (scannedViews === null) {
@@ -1162,6 +1175,7 @@ function SubmitProof({
         p_proof_url: proofUrl.trim(),
         p_views: enteredViews,
         p_scanned_views: scannedViews,
+        p_link_public: linkPublic,
       } as any);
       if (error) {
         setPhase("form");
@@ -1297,4 +1311,5 @@ function Modal({
     document.body
   );
 }
+
 
