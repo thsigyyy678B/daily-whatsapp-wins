@@ -32,7 +32,7 @@ export function proofVerdict(input: {
 export function extractStatusViews(text: string): number | null {
   const counts = new Set<number>();
   for (const line of text.split(/\n+/)) {
-    const match = line.trim().match(/^(👁\uFE0F?\s*)?(\d{1,7}|\d{1,3}(?:,\d{3}){1,2})\s*(views?|vw)?$/i);
+    const match = line.trim().match(/^(?:(👁\uFE0F?)|[oO0@©®•·.:*°]{1,2}(?=\s))?\s*(\d{1,7}|\d{1,3}(?:,\d{3}){1,2})\s*(views?|vw)?\.?$/i);
     if (!match?.[2]) continue;
     const digits = match[2].replace(/,/g, "");
     // Unlabelled five-digit chunks can be poster contact numbers, not views.
@@ -118,22 +118,26 @@ export async function readStatusViews(file: File, onProgress?: (message: string,
     });
     try {
       await worker.setParameters({ tessedit_char_whitelist: "0123456789, viewsVIEWvw" });
+      // Collect readings across every crop; accept a count only when it is
+      // confirmed twice or read once with high confidence, and never when
+      // different counts disagree (avoids guessing from poster text).
+      const readings: { views: number; confidence: number }[] = [];
       for (const bottomFraction of [0.15, 0.2, 0.3]) {
-        const readings: number[] = [];
         for (const inverted of [false, true]) {
           const canvas = scanCanvas(image, inverted, bottomFraction);
           canvases.push(canvas);
           onProgress?.(inverted ? "Confirming the screenshot count…" : "Checking status screenshot…", inverted ? 0.45 : 0.1);
           const result = await worker.recognize(canvas);
           const views = extractStatusViews(result.data.text);
-          if (views !== null && result.data.confidence >= 70) readings.push(views);
+          if (views !== null && result.data.confidence >= 45) readings.push({ views, confidence: result.data.confidence });
         }
-        if (readings.length === 2 && readings[0] === readings[1]) {
+        const distinct = new Set(readings.map((r) => r.views));
+        if (distinct.size > 1) return null;
+        const first = readings[0];
+        if (first && (readings.length >= 2 || first.confidence >= 80)) {
           onProgress?.("Screenshot read successfully", 1);
-          return readings[0] ?? null;
+          return first.views;
         }
-        // A partial or conflicting read is uncertain; do not guess or use poster numbers.
-        if (readings.length > 0) return null;
       }
       return null;
     } finally {
@@ -147,3 +151,4 @@ export async function readStatusViews(file: File, onProgress?: (message: string,
     }
   }
 }
+
