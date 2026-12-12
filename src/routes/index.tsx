@@ -1,3 +1,4 @@
+
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
@@ -60,14 +61,14 @@ function Home() {
 
       {/* HERO */}
       <section className="relative">
-        <Container className="pb-24 pt-16 sm:pt-24">
+        <Container className="pb-16 pt-12 sm:pb-24 sm:pt-24">
           <div className="mx-auto max-w-3xl text-center">
             <div className="inline-flex animate-fade-up items-center gap-2 rounded-full border border-primary/25 bg-primary/8 px-4 py-1.5 text-xs font-medium text-primary backdrop-blur">
               <span className="relative flex h-2 w-2">
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-70" />
                 <span className="relative inline-flex h-2 w-2 rounded-full bg-primary" />
               </span>
-              Live network · Payouts settled within 24 hours
+              Live network · Fresh tasks every day
             </div>
 
             <h1 className="mt-7 animate-fade-up display-xl" style={{ animationDelay: "60ms" }}>
@@ -94,6 +95,17 @@ function Home() {
                 Sign in
               </Link>
             </div>
+
+            <div
+              className="mt-8 flex animate-fade-up flex-wrap justify-center gap-2"
+              style={{ animationDelay: "240ms" }}
+            >
+              {["₹0 registration", "Daily task drops", "Wallet · UPI · 2× coupons"].map((t) => (
+                <span key={t} className="badge badge-success normal-case tracking-normal">
+                  <BadgeCheck className="h-3.5 w-3.5" /> {t}
+                </span>
+              ))}
+            </div>
           </div>
 
           {/* Floating showcase */}
@@ -114,8 +126,8 @@ function Home() {
                 {
                   icon: BadgeCheck,
                   k: "Verification",
-                  t: "Human reviewed",
-                  d: "Every proof screenshot checked by our team.",
+                  t: "Automated system verification",
+                  d: "Every proof screenshot checked automatically for accurate views and timing.",
                   delay: "-5s",
                 },
                 {
@@ -152,14 +164,14 @@ function Home() {
 
       {/* HOW IT WORKS */}
       <section className="relative">
-        <Container className="pb-24">
+        <Container className="pb-16 sm:pb-24">
           <div className="mx-auto max-w-2xl text-center">
             <div className="eyebrow justify-center">The loop</div>
             <h2 className="mt-3 font-display text-3xl font-bold sm:text-4xl">
               Three steps. No friction.
             </h2>
             <p className="mx-auto mt-3 max-w-lg text-sm text-muted-foreground sm:text-base">
-              A workflow engineered so a payout never takes more than a day.
+              A simple daily routine built around your WhatsApp status.
             </p>
           </div>
 
@@ -178,10 +190,11 @@ function Home() {
               {
                 icon: Coins,
                 t: "Get paid",
-                d: "Submit proof, admin approves and cash lands in your wallet.",
+                d: "Submit proof, our automated system verifies it and cash lands in your wallet.",
               },
             ].map((f, i) => (
-              <Card key={f.t} className="group relative overflow-hidden p-7">
+              <Card key={f.t} className="card-lift group relative overflow-hidden p-7">
+                <div className="pointer-events-none absolute -right-12 -top-12 h-36 w-36 rounded-full bg-primary/10 opacity-0 blur-2xl transition-opacity duration-500 group-hover:opacity-100" aria-hidden />
                 <span className="absolute right-5 top-4 font-display text-6xl font-bold text-white/[0.04]">
                   0{i + 1}
                 </span>
@@ -202,7 +215,7 @@ function Home() {
 
       {/* EARNER FEATURES */}
       <section>
-        <Container className="pb-24">
+        <Container className="pb-16 sm:pb-24">
           <Card className="relative mx-auto max-w-3xl overflow-hidden p-8 sm:p-10">
             <div
               className="absolute -right-20 -top-20 h-64 w-64 rounded-full bg-primary/15 blur-3xl"
@@ -244,7 +257,7 @@ function Home() {
 
       {/* TASK TIERS */}
       <section>
-        <Container className="pb-24">
+        <Container className="pb-16 sm:pb-24">
           <div className="mx-auto max-w-2xl text-center">
             <div className="eyebrow justify-center">Task tiers</div>
             <h2 className="mt-3 font-display text-3xl font-bold sm:text-4xl">
@@ -256,7 +269,7 @@ function Home() {
           </div>
 
           <div className="mt-12 grid gap-5 lg:grid-cols-2">
-            <Card className="p-8">
+            <Card className="card-lift p-8">
               <div className="icon-tile">
                 <Coins className="h-5 w-5" />
               </div>
@@ -284,7 +297,7 @@ function Home() {
               </ul>
             </Card>
 
-            <Card className="p-8">
+            <Card className="card-lift p-8">
               <div className="icon-tile">
                 <Sparkles className="h-5 w-5" />
               </div>
@@ -293,12 +306,12 @@ function Home() {
               </h3>
               <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
                 Premium brand campaigns with higher payouts. Unlock the slot
-                with a one-time UPI payment, then earn the full task payout.
+                instantly from your wallet balance, then earn the full task payout.
               </p>
               <ul className="mt-6 space-y-3 text-sm">
                 {[
-                  "Scan the generated UPI QR to unlock",
-                  "Submit the transaction ID for verification",
+                  "Unlock instantly from your wallet",
+                  "No waiting, no payment screenshots",
                   "Higher payout per verified view target",
                 ].map((li) => (
                   <li
@@ -317,7 +330,7 @@ function Home() {
 
       {/* TASK TIMELINE */}
       <section>
-        <Container className="pb-24">
+        <Container className="pb-16 sm:pb-24">
           <div className="mx-auto max-w-2xl text-center">
             <div className="eyebrow justify-center">The 24-hour window</div>
             <h2 className="mt-3 font-display text-3xl font-bold sm:text-4xl">
@@ -367,7 +380,7 @@ function Home() {
 
       {/* PAYOUTS + REFERRALS */}
       <section>
-        <Container className="pb-24">
+        <Container className="pb-16 sm:pb-24">
           <div className="grid gap-6 lg:grid-cols-[1.3fr_1fr]">
             <Card className="p-8 sm:p-10">
               <div className="eyebrow">
@@ -439,7 +452,7 @@ function Home() {
 
       {/* FAQ */}
       <section>
-        <Container className="pb-24">
+        <Container className="pb-16 sm:pb-24">
           <div className="mx-auto max-w-2xl text-center">
             <div className="eyebrow justify-center">Questions</div>
             <h2 className="mt-3 font-display text-3xl font-bold sm:text-4xl">
@@ -451,11 +464,11 @@ function Home() {
             {[
               {
                 q: "How do I prove my views?",
-                a: "Upload a public image link of your status view screenshot along with the final view count, inside the 18–24 hour window.",
+                a: "Upload your status screenshot for private in-browser verification, then add its public Drive link and final view count inside the 18–24 hour window.",
               },
               {
                 q: "When does the money arrive?",
-                a: "As soon as an admin approves your submission, the task payout is credited to your wallet balance.",
+                a: "Once automated system verification approves your submission, the payout is credited to your wallet. Instanto Pro is instant; regular verification is released after about 8 hours.",
               },
               {
                 q: "What if my task is rejected?",
@@ -480,7 +493,7 @@ function Home() {
       {/* CAROUSEL */}
       {images.length > 0 && (
         <section>
-          <Container className="pb-24">
+          <Container className="pb-16 sm:pb-24">
             <div className="eyebrow">
               <Sparkles className="h-3.5 w-3.5" /> Featured campaigns
             </div>
@@ -519,7 +532,7 @@ function Home() {
 
       {/* CTA */}
       <section>
-        <Container className="pb-24">
+        <Container className="pb-16 sm:pb-24">
           <div className="glass glow-emerald relative overflow-hidden rounded-[1.75rem] px-6 py-14 text-center sm:px-14">
             <div className="absolute inset-0 grid-fade" aria-hidden />
             <div className="relative">
