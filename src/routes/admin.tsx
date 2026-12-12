@@ -1140,6 +1140,7 @@ function SubmissionsTab() {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<AdminFilter>("all");
   const [resultFilter, setResultFilter] = useState<"pending" | "held" | "approved" | "rejected">("pending");
+  const [overriding, setOverriding] = useState<string | null>(null);
 
   const load = async () => {
     await supabase.rpc("dwc_release_due_verifications" as any, {} as any);
@@ -1179,6 +1180,21 @@ function SubmissionsTab() {
     const { data: done } = await supabase.from("task_assignments").update({ status: "rejected", reject_reason: reason }).eq("id", a.id).eq("status", "submitted").select("id");
     if (!done || done.length === 0) { toast.error("Already reviewed"); load(); return; }
     toast.success("Rejected");
+    load();
+  }
+
+  async function overrideDelayed(a: any, decision: "approved" | "rejected") {
+    if (overriding) return;
+    setOverriding(String(a.id));
+    const { error } = await supabase.rpc("dwc_override_delayed_verification" as any, {
+      ...staffCreds(), p_assignment_id: String(a.id), p_decision: decision,
+    } as any);
+    setOverriding(null);
+    if (error) {
+      toast.error(isMissingFn(error) ? "Run the delayed-result admin controls SQL update first." : error.message);
+      return;
+    }
+    toast.success(`Delayed result changed to ${decision}; it will be shown at the original release time`);
     load();
   }
 
@@ -1298,6 +1314,17 @@ function SubmissionsTab() {
                   <div className="font-semibold">System verification: {a.verification_status === "approved" ? `Approved · ₹${Number(a.task?.payout ?? 0).toLocaleString("en-IN")} will be credited` : "Rejected"} · will be shown to the user soon</div>
                   <div className="mt-1 text-muted-foreground">Release at {formatSubmissionDate(a.verification_release_at)} · Scanned views: {a.scanned_views ?? "—"}</div>
                   {a.reject_reason && <div className="mt-1">Reason: {a.reject_reason}</div>}
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={overriding === String(a.id)}
+                      className={a.verification_status === "rejected" ? "btn-premium text-xs" : "rounded-full bg-secondary px-3 py-1 text-xs"}
+                      onClick={() => overrideDelayed(a, a.verification_status === "rejected" ? "approved" : "rejected")}
+                    >
+                      {overriding === String(a.id) ? "Saving…" : a.verification_status === "rejected" ? "Change to Approved" : "Change to Rejected"}
+                    </button>
+                    <span className="text-muted-foreground">The user sees only the final result after the set release time.</span>
+                  </div>
                 </> : a.status === "approved" ? <div className="font-semibold text-primary">Task approved automatically · ₹{Number(a.credited_amount ?? a.task?.payout ?? 0).toLocaleString("en-IN")} credited to the wallet · Scanned views: {a.scanned_views ?? "—"}</div> : <div><span className="font-semibold">Task rejected automatically.</span> {a.reject_reason || "No reason recorded."}</div>}
               </div>}
               {a.unlock_transaction_id && <div className="mt-3 break-all text-xs text-muted-foreground">Unlock transaction: {a.unlock_transaction_id}</div>}
