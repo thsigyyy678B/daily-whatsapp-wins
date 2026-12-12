@@ -16,7 +16,7 @@ import { isMissingFn, staffCreds } from "@/lib/secure";
 import { toast } from "sonner";
 import { Field, inputCls } from "./login";
 import { getCommissionSalePackageName, isCommissionSalePackage } from "@/lib/commission-sale";
-import { Plus, Trash2 } from "lucide-react";
+import { CalendarClock, Plus, Trash2, Zap } from "lucide-react";
 import {
   BUSINESS_COUNT_CHANGED_EVENT,
   calculateBusinessMonthlyDue,
@@ -459,6 +459,7 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
   const [premiumTarget, setPremiumTarget] = useState<any | null>(null);
   const [premiumDuration, setPremiumDuration] = useState<PremiumDuration>("1m");
   const [savingPremium, setSavingPremium] = useState(false);
+  const [instantoBusy, setInstantoBusy] = useState("");
 
   const load = useCallback(async () => {
     await supabase.from("app_users")
@@ -491,6 +492,18 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
     if (error) { toast.error(error.message); return; }
     toast.success(`Premium removed for @${u.username}`);
     load();
+  }
+
+  async function toggleInstanto(u: any) {
+    if (instantoBusy) return;
+    setInstantoBusy(u.username);
+    const { error } = await supabase.rpc("dwc_set_instanto" as any, {
+      ...staffCreds(), p_target: u.username, p_enabled: u.instanto_pro !== true,
+    } as any);
+    setInstantoBusy("");
+    if (error) { toast.error(isMissingFn(error) ? "Run the automated verification SQL update first." : error.message); return; }
+    toast.success(`Instanto Pro ${u.instanto_pro ? "disabled" : "enabled"} for @${u.username}`);
+    await load();
   }
 
   async function togglePause(u: any) {
@@ -546,6 +559,7 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
               <th className="p-3">Wallet</th>
               <th className="p-3">Tasks</th>
               <th className="p-3">Premium user option</th>
+              <th className="p-3">Instanto Pro</th>
               <th className="p-3">Admin tag</th>
               <th className="p-3">Task access</th>
               <th className="p-3">Action</th>
@@ -578,6 +592,16 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
                       {u.premium_expires_at ? `Until ${new Date(u.premium_expires_at).toLocaleDateString()}` : "Lifetime"}
                     </div>
                   )}
+                </td>
+                <td className="p-3">
+                  {getSession()?.role === "admin" ? <button
+                    disabled={instantoBusy === u.username}
+                    onClick={() => toggleInstanto(u)}
+                    className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold disabled:opacity-60 ${u.instanto_pro === true ? "border-primary bg-primary/15 text-primary" : "border-border text-muted-foreground"}`}
+                  >
+                    <Zap className="h-3 w-3" />{instantoBusy === u.username ? "Saving…" : u.instanto_pro === true ? "Instanto: ON" : "Instanto: OFF"}
+                  </button> : <span className="text-xs text-muted-foreground">{u.instanto_pro === true ? "Enabled" : "Not enabled"}</span>}
+                  <div className="mt-1 text-[11px] text-muted-foreground">Instant verification and wallet credit</div>
                 </td>
                 <td className="p-3">
                   <select value={u.admin_tag ?? ""} onChange={(e) => setTag(u, e.target.value)} className="rounded-lg border border-border bg-secondary/40 px-2 py-1 text-xs">
@@ -732,6 +756,9 @@ function TasksTab() {
   });
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [rescheduleTarget, setRescheduleTarget] = useState<any | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState("");
+  const [rescheduling, setRescheduling] = useState(false);
 
   const load = () => supabase.from("tasks").select("*").order("created_at", { ascending: false }).then(({ data }) => setRows(data ?? []));
   useEffect(() => { load(); }, []);
@@ -824,6 +851,29 @@ function TasksTab() {
     await load();
   }
 
+  function openReschedule(task: any) {
+    const currentEnd = Date.parse(task.ends_at ?? "");
+    const base = Number.isFinite(currentEnd) && currentEnd > Date.now() ? new Date(currentEnd) : new Date(Date.now() + 86400000);
+    const localDate = `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, "0")}-${String(base.getDate()).padStart(2, "0")}`;
+    setRescheduleDate(localDate);
+    setRescheduleTarget(task);
+  }
+
+  async function reschedule() {
+    if (!rescheduleTarget || !rescheduleDate || rescheduling) return;
+    const end = new Date(`${rescheduleDate}T23:59:59`);
+    if (end.getTime() <= Date.now()) { toast.error("Choose a future end date"); return; }
+    setRescheduling(true);
+    const { error } = await supabase.rpc("dwc_reschedule_task" as any, {
+      ...staffCreds(), p_task_id: String(rescheduleTarget.id), p_ends_at: end.toISOString(),
+    } as any);
+    setRescheduling(false);
+    if (error) { toast.error(isMissingFn(error) ? "Run the automated verification SQL update first." : error.message); return; }
+    toast.success("Task rescheduled. Previous participants can now retake it.");
+    setRescheduleTarget(null);
+    await load();
+  }
+
   return (
     <div className="space-y-6">
       <div className="glass rounded-3xl p-6">
@@ -890,11 +940,15 @@ function TasksTab() {
                   <div className="text-xs uppercase text-primary">{t.type}</div>
                   <div className="font-semibold">{t.name}</div>
                 </div>
-                <button onClick={() => setDeleteTarget(t)} className="text-destructive-foreground/80"><Trash2 className="h-4 w-4" /></button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button onClick={() => openReschedule(t)} className="inline-flex items-center gap-1 rounded-full border border-primary/40 px-2.5 py-1 text-[11px] font-semibold text-primary" title="Reschedule task"><CalendarClock className="h-3.5 w-3.5" />Reschedule</button>
+                  <button onClick={() => setDeleteTarget(t)} className="text-destructive-foreground/80" title="Delete task"><Trash2 className="h-4 w-4" /></button>
+                </div>
               </div>
               <div className="mt-2 text-xs text-muted-foreground">₹{t.payout} · {t.required_views}+ views{t.type === "paid" && ` · unlock ₹${t.unlock_amount}`}</div>
               {t.district && <div className="mt-1 text-xs font-semibold text-amber-200">📍 {t.district} · Save Money district task</div>}
               {t.ends_at && <div className={`mt-1 text-xs font-semibold ${new Date(t.ends_at).getTime() <= Date.now() ? "text-rose-400" : "text-primary"}`}>{new Date(t.ends_at).getTime() <= Date.now() ? "Ended" : "Ends"} {new Date(t.ends_at).toLocaleDateString()}</div>}
+              {t.rescheduled_at && <div className="mt-1 text-[11px] text-muted-foreground">Run {Number(t.run_number ?? 0) + 1} · Rescheduled {new Date(t.rescheduled_at).toLocaleString()}</div>}
 
               {t.commission_sale && (
                 <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-[11px] font-medium text-primary">
@@ -903,11 +957,18 @@ function TasksTab() {
                 </div>
               )}
 
-              <TakenList taskId={t.id} maxTakers={t.max_takers} />
+              <TakenList taskId={t.id} maxTakers={t.max_takers} taskRun={Number(t.run_number ?? 0)} />
             </div>
           </div>
         ))}
       </div>
+
+      {rescheduleTarget && <ModalAdmin onClose={() => !rescheduling && setRescheduleTarget(null)}>
+        <h3 className="font-display text-lg font-bold">Reschedule “{rescheduleTarget.name}”</h3>
+        <p className="mt-2 text-sm text-muted-foreground">The task will run until the new end date. Previous participants can retake it, and their earlier submissions remain in history.</p>
+        <div className="mt-4"><Field label="New end date"><input type="date" className={inputCls} value={rescheduleDate} onChange={(event) => setRescheduleDate(event.target.value)} /></Field></div>
+        <button disabled={rescheduling} onClick={reschedule} className="btn-premium mt-4 w-full disabled:opacity-60"><CalendarClock className="h-4 w-4" />{rescheduling ? "Rescheduling…" : "Reschedule and allow retakes"}</button>
+      </ModalAdmin>}
 
       {deleteTarget && (
         <div
@@ -951,16 +1012,16 @@ function TasksTab() {
   );
 }
 
-function TakenList({ taskId, maxTakers }: { taskId: string; maxTakers?: number }) {
+function TakenList({ taskId, maxTakers, taskRun }: { taskId: string; maxTakers?: number; taskRun: number }) {
   const [rows, setRows] = useState<any[]>([]);
   useEffect(() => {
     supabase
       .from("task_assignments")
-      .select("user_username,whatsapp_number,status,assigned_at")
+      .select("user_username,whatsapp_number,status,assigned_at,task_run")
       .eq("task_id", taskId)
       .then(({ data }) => setRows(data ?? []));
   }, [taskId]);
-  const active = rows.filter((r) => r.status === "assigned" || r.status === "submitted").length;
+  const active = rows.filter((r) => Number(r.task_run ?? 0) === taskRun && (r.status === "assigned" || r.status === "submitted")).length;
   const limited = (maxTakers ?? 0) > 0;
   if (rows.length === 0)
     return <div className="mt-3 text-xs text-muted-foreground">{limited ? `0/${maxTakers} taken` : "No takers."}</div>;
@@ -970,7 +1031,7 @@ function TakenList({ taskId, maxTakers }: { taskId: string; maxTakers?: number }
       <ul className="mt-1 space-y-1 text-xs">
         {rows.map((r, i) => (
           <li key={i} className="text-primary">
-            @{r.user_username} · {r.whatsapp_number} · {r.status}
+            @{r.user_username} · {r.whatsapp_number} · {r.status}{Number(r.task_run ?? 0) !== taskRun ? " · previous run" : ""}
             {r.assigned_at && (
               <span className="text-muted-foreground">
                 {" "}· Taken: {new Date(r.assigned_at).toLocaleString()}
@@ -1063,6 +1124,13 @@ function ArchiveBar() {
   );
 }
 
+function automaticSubmissionState(a: any): "pending" | "held" | "approved" | "rejected" {
+  if (a.status === "submitted" && a.verification_status) return "held";
+  if (a.status === "approved" && a.verification_status === "approved") return "approved";
+  if (a.status === "rejected" && a.verification_status === "rejected") return "rejected";
+  return "pending";
+}
+
 function SubmissionsTab() {
   const smcMembers = useSaveMoneyMembers();
   const [rows, setRows] = useState<any[]>([]);
@@ -1072,13 +1140,16 @@ function SubmissionsTab() {
   const [filter, setFilter] = useState<AdminFilter>("all");
   const [group, setGroup] = useState<"free" | "paid">("free");
   const [check, setCheck] = useState<"yes" | "no">("yes");
+  const [resultFilter, setResultFilter] = useState<"pending" | "held" | "approved" | "rejected">("pending");
 
   const load = async () => {
+    await supabase.rpc("dwc_release_due_verifications" as any, {} as any);
     const { data } = await supabase
       .from("task_assignments")
       .select("*, task:tasks(*)")
-      .eq("status", "submitted")
-      .order("submitted_at", { ascending: false });
+      .or("status.eq.submitted,verification_status.not.is.null")
+      .order("submitted_at", { ascending: false })
+      .limit(1000);
     setRows(data ?? []);
     const names = Array.from(new Set((data ?? []).map((a: any) => a.user_username)));
     if (names.length) {
@@ -1117,7 +1188,8 @@ function SubmissionsTab() {
     .filter((a) => matchesSearch(q, [a.user_username, a.task?.name, a.whatsapp_number, adminFlagText(userFlags[a.user_username])], [a.submitted_at, a.assigned_at]))
     .sort((a, b) => Number(userFlags[b.user_username]?.admin_tag === "most_success") - Number(userFlags[a.user_username]?.admin_tag === "most_success"));
 
-  const groupedRows = visibleRows
+  const resultRows = visibleRows.filter((a) => automaticSubmissionState(a) === resultFilter);
+  const groupedRows = resultRows
     .filter((a) => (a.task?.type === "paid" ? "paid" : "free") === group)
     .filter((a) => submissionReview(a).passed === (check === "yes"));
 
@@ -1126,10 +1198,18 @@ function SubmissionsTab() {
       <ArchiveBar />
       <SearchBox value={q} onChange={setQ} placeholder="Search username, task, tag, premium or date" />
       <AdminFilterChips value={filter} onChange={setFilter} />
-      <div className="text-sm text-muted-foreground">{visibleRows.length} of {rows.length} pending submissions · Most success shown first</div>
+      <div className="text-sm text-muted-foreground">{groupedRows.length} submissions in this view · Automatic results and 8-hour holds included</div>
+      <div className="flex flex-wrap gap-2">
+        {([
+          ["pending", "Manual review"],
+          ["held", "Pending 8h release"],
+          ["approved", "Auto-approved"],
+          ["rejected", "Auto-rejected"],
+        ] as const).map(([value, label]) => <button key={value} type="button" onClick={() => setResultFilter(value)} className={`rounded-full border px-4 py-1.5 text-sm font-semibold ${resultFilter === value ? "border-primary bg-primary text-primary-foreground" : "border-border bg-secondary/40 text-muted-foreground"}`}>{label} · {visibleRows.filter((a) => automaticSubmissionState(a) === value).length}</button>)}
+      </div>
       <div className="flex flex-wrap gap-2">
         {(["free", "paid"] as const).map((taskType) => {
-          const count = visibleRows.filter((a) => (a.task?.type === "paid" ? "paid" : "free") === taskType).length;
+          const count = resultRows.filter((a) => (a.task?.type === "paid" ? "paid" : "free") === taskType).length;
           return (
             <button
               key={taskType}
@@ -1145,7 +1225,7 @@ function SubmissionsTab() {
       <div className="flex flex-wrap gap-2">
         {(["yes", "no"] as const).map((value) => {
           const passed = value === "yes";
-          const count = visibleRows.filter((a) => (a.task?.type === "paid" ? "paid" : "free") === group && submissionReview(a).passed === passed).length;
+          const count = resultRows.filter((a) => (a.task?.type === "paid" ? "paid" : "free") === group && submissionReview(a).passed === passed).length;
           return (
             <button
               key={value}
@@ -1206,6 +1286,9 @@ function SubmissionsTab() {
                       }`}>
                         AUTO CHECK · {review.passed ? "YES" : "NO"}
                       </span>
+                      {a.verification_status && <span className={`rounded-full border px-3 py-1 text-xs font-bold ${a.status === "submitted" ? "border-amber-400/40 bg-amber-400/10 text-amber-300" : a.status === "approved" ? "border-primary/40 bg-primary/10 text-primary" : "border-destructive/40 bg-destructive/10 text-destructive-foreground"}`}>
+                        {a.status === "submitted" ? "8H HOLD" : a.status === "approved" ? "AUTO-APPROVED" : "AUTO-REJECTED"}
+                      </span>}
                     </div>
                   </div>
                   <div className="mt-2 text-xs text-muted-foreground">
@@ -1244,8 +1327,15 @@ function SubmissionsTab() {
                 </div>
               </div>
 
+              {a.verification_status && <div className={`mt-4 rounded-xl border p-3 text-xs ${a.status === "submitted" ? "border-amber-400/30 bg-amber-400/10" : a.status === "approved" ? "border-primary/30 bg-primary/10" : "border-destructive/30 bg-destructive/10"}`}>
+                {a.status === "submitted" ? <>
+                  <div className="font-semibold">System verification: {a.verification_status === "approved" ? `Approved · ₹${Number(a.task?.payout ?? 0).toLocaleString("en-IN")} will be credited` : "Rejected"} · will be shown to the user soon</div>
+                  <div className="mt-1 text-muted-foreground">Release at {formatSubmissionDate(a.verification_release_at)} · Scanned views: {a.scanned_views ?? "—"}</div>
+                  {a.reject_reason && <div className="mt-1">Reason: {a.reject_reason}</div>}
+                </> : a.status === "approved" ? <div className="font-semibold text-primary">Task approved automatically · ₹{Number(a.credited_amount ?? a.task?.payout ?? 0).toLocaleString("en-IN")} credited to the wallet · Scanned views: {a.scanned_views ?? "—"}</div> : <div><span className="font-semibold">Task rejected automatically.</span> {a.reject_reason || "No reason recorded."}</div>}
+              </div>}
               {a.unlock_transaction_id && <div className="mt-3 break-all text-xs text-muted-foreground">Unlock transaction: {a.unlock_transaction_id}</div>}
-              <div className="mt-4 flex flex-wrap gap-2">
+              {!a.verification_status && a.status === "submitted" && <div className="mt-4 flex flex-wrap gap-2">
                 <button className="btn-premium text-xs" onClick={() => approve(a)}>Approve</button>
                 <button className="rounded-full bg-secondary px-3 py-1 text-xs" onClick={() => reject(a, "target views not reached")}>Reject: Views</button>
                 <button className="rounded-full bg-secondary px-3 py-1 text-xs" onClick={() => reject(a, "contact to know more")}>Reject: Contact</button>
@@ -1256,7 +1346,7 @@ function SubmissionsTab() {
                 {a.task?.type === "paid" && (
                   <button className="rounded-full bg-secondary px-3 py-1 text-xs" onClick={() => reject(a, "sponsor unlock payment was not received")}>Reject: No unlock payment</button>
                 )}
-              </div>
+              </div>}
             </div>
           );
         })}
