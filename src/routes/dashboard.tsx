@@ -1101,7 +1101,7 @@ function SubmitProof({
       const scannedViews = !preCheck.approved ? requiredViews : await readStatusViews(screenshot, (message, value) => {
         setProgressMessage(message);
         setProgress(value);
-      });
+      }, { enteredViews, requiredViews });
       setScreenshot(null);
       setFileInputKey((key) => key + 1);
       if (scannedViews === null) {
@@ -1242,6 +1242,5 @@ function Modal({
     document.body
   );
 }
-
 
 
