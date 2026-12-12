@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from "recharts";
-import { ClipboardList, Eye, IndianRupee, RefreshCw, Send } from "lucide-react";
+import { BadgeX, ClipboardList, Eye, IndianRupee, RefreshCw, Send, ShoppingBag, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { buildAdminReport, buildCashProfit, buildTypeBreakdown, reportWindow, type ReportReview, type ReportTask, type ReportUnlock, type ReportCampaign, type ReportEvent, type ReportPayout, type ReportSubmission } from "@/lib/admin-report";
 import { supabase } from "@/lib/supabase";
 
-type Report = ReturnType<typeof buildAdminReport> & { split: ReturnType<typeof buildTypeBreakdown>; profit: ReturnType<typeof buildCashProfit> };
+type Report = ReturnType<typeof buildAdminReport> & { split: ReturnType<typeof buildTypeBreakdown>; profit: ReturnType<typeof buildCashProfit>; walletBalance: number; spent24h: number };
 
 async function readReportRows<T>(table: string, columns: string, dateColumn: string, start: string, end: string, filter: Record<string, string> = {}): Promise<T[]> {
   const rows: T[] = [];
@@ -20,6 +20,20 @@ async function readReportRows<T>(table: string, columns: string, dateColumn: str
     const page = (data ?? []) as unknown as T[];
     rows.push(...page);
     if (page.length < 1000) return rows;
+  }
+}
+
+async function readCurrentWalletBalance(): Promise<number> {
+  let total = 0;
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await supabase.from("app_users").select("wallet").is("washed_out_at", null).order("username").range(offset, offset + 999);
+    if (error) throw new Error("Unable to load current wallet balances. Please try again.");
+    const page = data ?? [];
+    total += page.reduce((sum, row) => {
+      const amount = Number(row.wallet);
+      return Number.isFinite(amount) ? sum + amount : sum;
+    }, 0);
+    if (page.length < 1000) return total;
   }
 }
 
@@ -40,7 +54,8 @@ export function AdminReport() {
     try {
       const now = new Date();
       const { start, end } = reportWindow(now);
-      const [tasks, submissions, payouts, allTasks, unlocks, packages, topups, withdrawals] = await Promise.all([
+      const since24h = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+      const [tasks, submissions, payouts, allTasks, unlocks, packages, topups, withdrawals, walletBalance, recentWalletActivity] = await Promise.all([
         readReportRows<ReportEvent & { type: string | null }>("tasks", "created_at,type", "created_at", start.toISOString(), end.toISOString()),
         readReportRows<ReportSubmission & ReportReview>("task_assignments", "submitted_at,views,task_id,status", "submitted_at", start.toISOString(), end.toISOString()),
         readReportRows<ReportPayout>("wallet_history", "created_at,amount", "created_at", start.toISOString(), end.toISOString(), { type: "task_payout" }),
@@ -49,10 +64,16 @@ export function AdminReport() {
         readReportRows<ReportCampaign>("campaigns", "created_at,amount,status", "created_at", start.toISOString(), end.toISOString()),
         readReportRows<ReportPayout>("wallet_history", "created_at,amount", "created_at", start.toISOString(), end.toISOString(), { type: "topup_approved" }),
         readReportRows<{ completed_at: string; amount: number | string | null }>("withdrawals", "completed_at,amount", "completed_at", start.toISOString(), end.toISOString(), { status: "done" }),
+        readCurrentWalletBalance(),
+        readReportRows<ReportPayout & { type: string | null }>("wallet_history", "created_at,amount,type", "created_at", since24h, end.toISOString()),
       ]);
       const summary = buildAdminReport(tasks, submissions, payouts, now);
       const split = buildTypeBreakdown(allTasks, tasks, submissions, unlocks, now);
-      setReport({ ...summary, split, profit: buildCashProfit(packages, topups, withdrawals.map((w) => ({ created_at: w.completed_at, amount: w.amount })), now) });
+      const spent24h = recentWalletActivity.reduce((sum, row) => {
+        const amount = Number(row.amount);
+        return Number.isFinite(amount) && amount < 0 && !String(row.type ?? "").startsWith("withdraw") ? sum + Math.abs(amount) : sum;
+      }, 0);
+      setReport({ ...summary, split, walletBalance, spent24h, profit: buildCashProfit(packages, topups, withdrawals.map((w) => ({ created_at: w.completed_at, amount: w.amount })), now) });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to load the report.");
     } finally { setLoading(false); }
@@ -90,6 +111,17 @@ export function AdminReport() {
           ].map((stat) => <div key={stat.label} className="rounded-lg border border-border bg-card p-5">
             <div className="text-sm text-muted-foreground">{stat.label}</div>
             <div className="mt-3 break-words font-display text-2xl font-bold tabular-nums tracking-normal">{stat.value}</div>
+            <p className="mt-2 text-xs text-muted-foreground">{stat.note}</p>
+          </div>)}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {[
+            { label: "Total users wallet balance present", value: `₹${number(report.walletBalance)}`, icon: Wallet, note: "Current balances of active earner accounts" },
+            { label: "Last 24 hours spent from wallet", value: `₹${number(report.spent24h)}`, icon: ShoppingBag, note: "Task unlocks and other wallet spending, excluding withdrawals" },
+            { label: "Amount from sponsored task rejection", value: `₹${number(report.split.paidRejectedRevenue)}`, icon: BadgeX, note: `${number(report.split.paidRejected)} sponsored rejections · unlock amounts retained` },
+          ].map((stat) => <div key={stat.label} className="rounded-lg border border-border bg-card p-5">
+            <div className="flex items-center justify-between gap-2 text-sm text-muted-foreground"><span>{stat.label}</span><stat.icon className="h-4 w-4 text-primary" /></div>
+            <div className="mt-3 break-words font-display text-3xl font-bold tabular-nums tracking-normal">{stat.value}</div>
             <p className="mt-2 text-xs text-muted-foreground">{stat.note}</p>
           </div>)}
         </div>
