@@ -136,7 +136,18 @@ function Dashboard() {
       .select("*")
       .order("created_at", { ascending: false });
 
-    setTasks((t ?? []) as Task[]);
+    // Show tasks in a randomised order. The shuffle happens here in the
+    // browser on the rows already fetched, so Supabase runs no extra query.
+    const shuffled = [...(t ?? [])] as Task[];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const a = shuffled[i] as Task;
+      const b = shuffled[j] as Task;
+      shuffled[i] = b;
+      shuffled[j] = a;
+    }
+
+    setTasks(shuffled);
 
     // Auto-reject tasks not submitted within 48 hours
     const cutoff48 = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
