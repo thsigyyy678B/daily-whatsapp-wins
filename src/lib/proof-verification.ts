@@ -1,9 +1,5 @@
 export const REUPLOAD_SCREENSHOT_MESSAGE = "Please re-upload your screenshot";
 
-export function canRequestManualReview(failedScans: number): boolean {
-  return Number.isInteger(failedScans) && failedScans >= 3;
-}
-
 export type ProofVerdict = {
   approved: boolean;
   reason: string | null;
@@ -89,7 +85,9 @@ export function extractStatusViews(text: string, enteredViews?: number): number 
 }
 
 async function loadImage(file: File): Promise<ImageBitmap | HTMLImageElement> {
-  if (typeof createImageBitmap === "function") return createImageBitmap(file);
+  if (typeof createImageBitmap === "function") {
+    try { return await createImageBitmap(file); } catch { /* fall back to <img> decoding */ }
+  }
   const url = URL.createObjectURL(file);
   try {
     return await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -104,7 +102,7 @@ async function loadImage(file: File): Promise<ImageBitmap | HTMLImageElement> {
   }
 }
 
-function scanCanvas(image: ImageBitmap | HTMLImageElement, inverted: boolean, bottomFraction: number): HTMLCanvasElement {
+function scanCanvas(image: ImageBitmap | HTMLImageElement, mode: "normal" | "inverted" | "binary", bottomFraction: number): HTMLCanvasElement {
   const width = "naturalWidth" in image ? image.naturalWidth : image.width;
   const height = "naturalHeight" in image ? image.naturalHeight : image.height;
   if (!width || !height) throw new Error("Invalid screenshot dimensions");
@@ -138,10 +136,26 @@ function scanCanvas(image: ImageBitmap | HTMLImageElement, inverted: boolean, bo
   for (let i = 0; i < pixels.data.length; i += 4) {
     let grey = ((pixels.data[i]! - min) / range) * 255;
     // Linear stretching preserves faint digit loops instead of clipping them away.
-    if (inverted) grey = 255 - grey;
+    if (mode === "inverted") grey = 255 - grey;
     pixels.data[i] = grey;
     pixels.data[i + 1] = grey;
     pixels.data[i + 2] = grey;
+  }
+  if (mode === "binary") {
+    // Mean threshold, then make the text dark on a light background.
+    let sum = 0;
+    for (let i = 0; i < pixels.data.length; i += 4) sum += pixels.data[i]!;
+    const mean = sum / (pixels.data.length / 4);
+    let dark = 0;
+    for (let i = 0; i < pixels.data.length; i += 4) if (pixels.data[i]! < mean) dark += 1;
+    const invert = dark > pixels.data.length / 8;
+    for (let i = 0; i < pixels.data.length; i += 4) {
+      let v = pixels.data[i]! < mean ? 0 : 255;
+      if (invert) v = 255 - v;
+      pixels.data[i] = v;
+      pixels.data[i + 1] = v;
+      pixels.data[i + 2] = v;
+    }
   }
   context.putImageData(pixels, 0, 0);
   return canvas;
@@ -156,7 +170,8 @@ export async function readStatusViews(
   onProgress?: (message: string, progress: number) => void,
   expected?: { enteredViews: number; requiredViews: number },
 ): Promise<number | null> {
-  if (!file.type.startsWith("image/") || file.size <= 0 || file.size > 20 * 1024 * 1024) return null;
+  const imageLike = file.type.startsWith("image/") || /\.(png|jpe?g|webp|heic|heif|gif|bmp)$/i.test(file.name) || file.type === "" || file.type === "application/octet-stream";
+  if (!imageLike || file.size <= 0 || file.size > 20 * 1024 * 1024) return null;
   const image = await loadImage(file);
   const canvases: HTMLCanvasElement[] = [];
   try {
@@ -172,10 +187,10 @@ export async function readStatusViews(
       const readings: { views: number; confidence: number }[] = [];
       const fractions = [0.15, 0.22, 0.3, 0.4, 0.5];
       for (const [index, bottomFraction] of fractions.entries()) {
-        for (const inverted of [false, true]) {
-          const canvas = scanCanvas(image, inverted, bottomFraction);
+        for (const mode of ["normal", "inverted", "binary"] as const) {
+          const canvas = scanCanvas(image, mode, bottomFraction);
           canvases.push(canvas);
-          onProgress?.(inverted ? "Confirming the screenshot count…" : "Checking status screenshot…", 0.1 + (index / fractions.length) * 0.8);
+          onProgress?.(mode !== "normal" ? "Confirming the screenshot count…" : "Checking status screenshot…", 0.1 + (index / fractions.length) * 0.8);
           const result = await worker.recognize(canvas);
           const views = extractStatusViews(result.data.text, expected?.enteredViews);
           if (views === null || result.data.confidence < 30) continue;
@@ -225,3 +240,4 @@ export function pickReading(readings: { views: number; confidence: number }[], r
   if (requiredViews !== undefined && views < requiredViews && (tally.size > 1 || count < 2)) return null;
   return views;
 }
+
