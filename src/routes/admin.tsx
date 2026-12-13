@@ -1166,7 +1166,7 @@ function SubmissionsTab() {
     setRows(data ?? []);
     const names = Array.from(new Set((data ?? []).map((a: any) => a.user_username)));
     if (names.length) {
-      const { data: us } = await supabase.from("app_users").select("username,name,admin_tag,is_premium,premium_expires_at").in("username", names);
+      const { data: us } = await supabase.from("app_users").select("username,name,admin_tag,is_premium,premium_expires_at,instanto_pro").in("username", names);
       const flags: Record<string, any> = {};
       (us ?? []).forEach((u: any) => { flags[u.username] = u; });
       setUserFlags(flags);
@@ -1292,6 +1292,11 @@ function SubmissionsTab() {
                       <div><SaveMoneyTag show={smcMembers.has(a.user_username)} /></div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      {submitter?.instanto_pro === true && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-3 py-1 text-xs font-bold uppercase text-primary">
+                          <Zap className="h-3 w-3" />Instant Pro
+                        </span>
+                      )}
                       <span className="rounded-full border border-border bg-secondary/60 px-3 py-1 text-xs font-semibold">₹{a.task?.payout ?? 0} payout</span>
                       {a.task?.type === "paid" && <span className="rounded-full border border-primary/40 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">₹{a.task?.unlock_amount ?? 0} unlock</span>}
                       {!a.verification_status && <span className={`rounded-full border px-3 py-1 text-xs font-bold ${
@@ -1346,6 +1351,7 @@ function SubmissionsTab() {
                 {a.status === "submitted" ? <>
                   <div className="font-semibold">System verification: {a.verification_status === "approved" ? `Approved · ₹${Number(a.task?.payout ?? 0).toLocaleString("en-IN")} will be credited` : "Rejected"} · will be shown to the user soon</div>
                   <div className="mt-1 text-muted-foreground">Release at {formatSubmissionDate(a.verification_release_at)} · Scanned views: {a.scanned_views ?? "—"}</div>
+                  {submitter?.instanto_pro === true && <div className="mt-1 font-semibold text-primary">Instant Pro delayed result · held until the scheduled release time</div>}
                   {a.reject_reason && <div className="mt-1">Reason: {a.reject_reason}</div>}
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     <button
