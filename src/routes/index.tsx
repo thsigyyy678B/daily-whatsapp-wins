@@ -459,7 +459,7 @@ function Home() {
                     <span className="badge badge-success">Pro</span>
                   </div>
                   <h3 className="mt-7 font-display text-2xl font-bold">Instanto Pro</h3>
-                  <p className="mt-3 text-sm leading-7 text-muted-foreground">Eligible earners receive {instantoBenefit(instantoHours)}, based on the current admin-selected schedule.</p>
+                  <p className="mt-3 text-sm leading-7 text-muted-foreground">Eligible earners receive approval and wallet credit in about short hours or even instant, based on the current admin-selected schedule.</p>
                   <div className="mt-6 flex items-center gap-2 text-xs font-medium text-primary"><Clock3 className="h-4 w-4" /> Faster result options</div>
                 </div>
               </Card>
