@@ -1141,6 +1141,18 @@ function SubmissionsTab() {
   const [filter, setFilter] = useState<AdminFilter>("all");
   const [resultFilter, setResultFilter] = useState<"pending" | "held" | "approved" | "rejected">("pending");
   const [overriding, setOverriding] = useState<string | null>(null);
+  const [shotCheckOff, setShotCheckOff] = useState(false);
+  useEffect(() => {
+    supabase.from("settings").select("value").eq("key", "screenshot_verification_off").maybeSingle()
+      .then(({ data }) => setShotCheckOff(data?.value === true || data?.value === "true"));
+  }, []);
+  async function toggleShotCheck() {
+    const next = !shotCheckOff;
+    const { error } = await supabase.from("settings").upsert({ key: "screenshot_verification_off", value: next }, { onConflict: "key" });
+    if (error) { toast.error(error.message); return; }
+    setShotCheckOff(next);
+    toast.success(next ? "Screenshot verification turned off" : "Screenshot verification turned on");
+  }
 
   const load = async () => {
     await supabase.rpc("dwc_release_due_verifications" as any, {} as any);
@@ -1225,6 +1237,10 @@ function SubmissionsTab() {
   return (
     <div className="space-y-4">
       <ArchiveBar />
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card/40 p-3 text-sm">
+        <span>Screenshot verification: <b>{shotCheckOff ? "OFF" : "ON"}</b> <span className="text-xs text-muted-foreground">(when off, only view count and time are checked; users are not told)</span></span>
+        <button onClick={toggleShotCheck} className="rounded-lg bg-primary px-3 py-1.5 text-sm font-semibold text-primary-foreground">{shotCheckOff ? "Turn on screenshot verification" : "Turn off screenshot verification"}</button>
+      </div>
       <SearchBox value={q} onChange={setQ} placeholder="Search username, task, tag, premium or date" />
       <AdminFilterChips value={filter} onChange={setFilter} />
       <div className="text-sm text-muted-foreground">{groupedRows.length} submissions in this view</div>
