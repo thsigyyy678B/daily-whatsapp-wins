@@ -1141,6 +1141,7 @@ function SubmissionsTab() {
   const [filter, setFilter] = useState<AdminFilter>("all");
   const [resultFilter, setResultFilter] = useState<"pending" | "held" | "approved" | "rejected">("pending");
   const [overriding, setOverriding] = useState<string | null>(null);
+  const [approveTarget, setApproveTarget] = useState<any | null>(null);
   const [shotCheckOff, setShotCheckOff] = useState(false);
   useEffect(() => {
     supabase.from("settings").select("value").eq("key", "screenshot_verification_off").maybeSingle()
@@ -1212,7 +1213,6 @@ function SubmissionsTab() {
 
   async function approveAutoRejected(a: any) {
     if (overriding) return;
-    if (!confirm(`Approve this rejected task and credit ₹${Number(a.task?.payout ?? 0).toLocaleString("en-IN")} to ${a.user_username}?`)) return;
     setOverriding(String(a.id));
     const { error } = await supabase.rpc("dwc_approve_auto_rejected" as any, {
       ...staffCreds(), p_assignment_id: String(a.id),
@@ -1223,6 +1223,7 @@ function SubmissionsTab() {
       return;
     }
     toast.success("Changed to approved and amount credited to the wallet");
+    setApproveTarget(null);
     load();
   }
 
@@ -1358,7 +1359,7 @@ function SubmissionsTab() {
                     <span className="text-muted-foreground">The user sees only the final result after the set release time.</span>
                   </div>
                 </> : a.status === "approved" ? <div className="font-semibold text-primary">Task approved automatically · ₹{Number(a.credited_amount ?? a.task?.payout ?? 0).toLocaleString("en-IN")} credited to the wallet · Scanned views: {a.scanned_views ?? "—"}</div> : <div className="flex flex-wrap items-center gap-2"><div><span className="font-semibold">Task rejected automatically.</span> {a.reject_reason || "No reason recorded."}</div>
-                  <button type="button" className="btn-premium text-xs" disabled={overriding === String(a.id)} onClick={() => approveAutoRejected(a)}>
+                  <button type="button" className="btn-premium text-xs" disabled={overriding === String(a.id)} onClick={() => setApproveTarget(a)}>
                     {overriding === String(a.id) ? "Saving…" : "Change to Approved & Credit"}
                   </button></div>}
               </div>}
@@ -1410,6 +1411,33 @@ function SubmissionsTab() {
             </div>
           </div>
         </div>
+      )}
+
+      {approveTarget && (
+        <ModalAdmin onClose={() => !overriding && setApproveTarget(null)}>
+          <h3 className="font-display text-lg font-bold">Approve this rejected task?</h3>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Approve this rejected task and credit ₹{Number(approveTarget.task?.payout ?? 0).toLocaleString("en-IN")} to {approveTarget.user_username}?
+          </p>
+          <div className="mt-5 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn-premium text-xs"
+              disabled={overriding === String(approveTarget.id)}
+              onClick={() => approveAutoRejected(approveTarget)}
+            >
+              {overriding === String(approveTarget.id) ? "Saving…" : "Confirm & Credit"}
+            </button>
+            <button
+              type="button"
+              className="rounded-full bg-secondary px-3 py-1 text-xs"
+              disabled={overriding === String(approveTarget.id)}
+              onClick={() => setApproveTarget(null)}
+            >
+              Cancel
+            </button>
+          </div>
+        </ModalAdmin>
       )}
     </div>
   );
