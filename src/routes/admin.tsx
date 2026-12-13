@@ -1198,6 +1198,22 @@ function SubmissionsTab() {
     load();
   }
 
+  async function approveAutoRejected(a: any) {
+    if (overriding) return;
+    if (!confirm(`Approve this rejected task and credit ₹${Number(a.task?.payout ?? 0).toLocaleString("en-IN")} to ${a.user_username}?`)) return;
+    setOverriding(String(a.id));
+    const { error } = await supabase.rpc("dwc_approve_auto_rejected" as any, {
+      ...staffCreds(), p_assignment_id: String(a.id),
+    } as any);
+    setOverriding(null);
+    if (error) {
+      toast.error(isMissingFn(error) ? "Run the approve-auto-rejected SQL update first." : error.message);
+      return;
+    }
+    toast.success("Changed to approved and amount credited to the wallet");
+    load();
+  }
+
   const visibleRows = rows
     .filter((a) => matchesAdminFilter(userFlags[a.user_username], filter))
     .filter((a) => matchesSearch(q, [a.user_username, a.task?.name, a.whatsapp_number, adminFlagText(userFlags[a.user_username])], [a.submitted_at, a.assigned_at]))
@@ -1325,7 +1341,10 @@ function SubmissionsTab() {
                     </button>
                     <span className="text-muted-foreground">The user sees only the final result after the set release time.</span>
                   </div>
-                </> : a.status === "approved" ? <div className="font-semibold text-primary">Task approved automatically · ₹{Number(a.credited_amount ?? a.task?.payout ?? 0).toLocaleString("en-IN")} credited to the wallet · Scanned views: {a.scanned_views ?? "—"}</div> : <div><span className="font-semibold">Task rejected automatically.</span> {a.reject_reason || "No reason recorded."}</div>}
+                </> : a.status === "approved" ? <div className="font-semibold text-primary">Task approved automatically · ₹{Number(a.credited_amount ?? a.task?.payout ?? 0).toLocaleString("en-IN")} credited to the wallet · Scanned views: {a.scanned_views ?? "—"}</div> : <div className="flex flex-wrap items-center gap-2"><div><span className="font-semibold">Task rejected automatically.</span> {a.reject_reason || "No reason recorded."}</div>
+                  <button type="button" className="btn-premium text-xs" disabled={overriding === String(a.id)} onClick={() => approveAutoRejected(a)}>
+                    {overriding === String(a.id) ? "Saving…" : "Change to Approved & Credit"}
+                  </button></div>}
               </div>}
               {a.unlock_transaction_id && <div className="mt-3 break-all text-xs text-muted-foreground">Unlock transaction: {a.unlock_transaction_id}</div>}
               {!a.verification_status && a.status === "submitted" && <div className="mt-4 flex flex-wrap gap-2">
