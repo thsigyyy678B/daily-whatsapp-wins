@@ -5,6 +5,7 @@ import { SiteHeader } from "@/components/site-header";
 import { supabase } from "@/lib/supabase";
 import { getSession } from "@/lib/session";
 import { isMissingFn } from "@/lib/secure";
+import { getPublicSettings } from "@/lib/settings-cache";
 import { SPONSORED_UNLOCK_SETTING, sponsoredUnlockMinimum } from "@/lib/sponsored-access";
 import { TOPUP_HOLD_SETTING, topupHoldDays, withdrawableBalance } from "@/lib/wallet-rules";
 import { toast } from "sonner";
@@ -41,7 +42,7 @@ function WalletPage() {
     if (!s || s.role !== "user") { nav({ to: "/login" }); return; }
     const [{ data: u }, { data: settings }, { data: hist }] = await Promise.all([
       supabase.from("app_users").select("*").eq("username", s.username).maybeSingle(),
-      supabase.from("settings").select("key,value").in("key", ["referral_percent", "upi_id", "admin_whatsapp_number", SPONSORED_UNLOCK_SETTING, TOPUP_HOLD_SETTING]),
+      getPublicSettings(["referral_percent", "upi_id", "admin_whatsapp_number", SPONSORED_UNLOCK_SETTING, TOPUP_HOLD_SETTING]).then((data) => ({ data })),
       supabase.from("wallet_history").select("amount,type,created_at").eq("user_username", s.username),
     ]);
     setMe(u);
@@ -311,10 +312,11 @@ function TopupBtn({ me, upi, whatsapp, unlockMinimum }: { me: any; upi: string; 
 function HistoryBtn({ username, name, district }: { username: string; name?: string | null; district?: string | null }) {
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<any[]>([]);
+  const [limit, setLimit] = useState(50);
   useEffect(() => {
     if (!open) return;
-    supabase.from("wallet_history").select("*").eq("user_username", username).order("created_at", { ascending: false }).then(({ data }) => setRows(data ?? []));
-  }, [open, username]);
+    supabase.from("wallet_history").select("*").eq("user_username", username).order("created_at", { ascending: false }).limit(limit + 1).then(({ data }) => setRows(data ?? []));
+  }, [open, username, limit]);
   return (
     <>
       <button onClick={() => setOpen(true)} className="btn-ghost-emerald text-sm">History</button>
@@ -325,13 +327,14 @@ function HistoryBtn({ username, name, district }: { username: string; name?: str
           <div className="text-xs text-muted-foreground">District: {String(district ?? "").trim() || "Not added"}</div>
           <div className="mt-1 font-mono text-sm font-bold tracking-widest text-primary">DWC ID: {username}</div>
           <div className="mt-4 max-h-96 space-y-2 overflow-y-auto">
-            {rows.map((r) => (
+            {rows.slice(0, limit).map((r) => (
               <div key={r.id} className="flex justify-between rounded-xl bg-background/40 p-3 text-sm">
                 <div><div>{r.type === "admin_credit" || r.type === "bonus" ? "Admin credited" : r.type === "smc_bonus" ? "Save Money bonus" : r.type}</div><div className="text-xs text-muted-foreground">{r.note}</div></div>
                 <div className={r.amount >= 0 ? "text-primary" : "text-destructive-foreground/80"}>{r.amount >= 0 ? "+" : ""}₹{r.amount}</div>
               </div>
             ))}
             {rows.length === 0 && <div className="text-center text-sm text-muted-foreground">No activity yet.</div>}
+            {rows.length > limit && <button onClick={() => setLimit((l) => l + 50)} className="btn-ghost-emerald w-full text-sm">Load more</button>}
           </div>
         </Modal>
       )}
