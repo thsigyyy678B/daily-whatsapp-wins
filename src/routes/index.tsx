@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { getPublicSettings } from "@/lib/settings-cache";
 import { useEffect, useState } from "react";
 import { SiteHeader } from "@/components/site-header";
-import { supabase } from "@/lib/supabase";
 import { instantoBenefit, useInstantoDelay } from "@/lib/instanto-delay";
 import { DriveMedia } from "@/components/drive-media";
 import { LegalModal, legalPageLabels, type LegalPage } from "@/components/home-legal";
@@ -58,8 +58,9 @@ function useCarousel() {
   const [playing, setPlaying] = useState(false);
 
   useEffect(() => {
-    supabase.from("settings").select("value").eq("key", "carousel_images").maybeSingle().then(({ data }) => {
-      const values = (data?.value as string[] | null) ?? [];
+    getPublicSettings(["carousel_images"]).then((rows) => {
+      const raw = rows[0]?.value;
+      const values = (Array.isArray(raw) ? raw : []) as string[];
       setImages(values.filter(Boolean));
     });
     setPlaying(!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -659,3 +660,4 @@ function Home() {
     </PageShell>
   );
 }
+
