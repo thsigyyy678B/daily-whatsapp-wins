@@ -1,7 +1,7 @@
 
 import { createPortal } from "react-dom";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { SiteHeader } from "@/components/site-header";
 import { supabase } from "@/lib/supabase";
 import { getSession } from "@/lib/session";
@@ -106,7 +106,17 @@ function Dashboard() {
 
   const [commissionListings, setCommissionListings] = useState<CommissionListing[]>([]);
 
-  const load = useCallback(async () => {
+  const loadingRef = useRef<Promise<void> | null>(null);
+  const load = useCallback(() => {
+    // Share one in-flight reload so repeated triggers don't duplicate requests.
+    if (loadingRef.current) return loadingRef.current;
+    const run = loadOnce().finally(() => { loadingRef.current = null; });
+    loadingRef.current = run;
+    return run;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nav]);
+
+  const loadOnce = async () => {
     const s = getSession();
 
     if (!s || s.role !== "user") {
@@ -164,20 +174,25 @@ function Dashboard() {
       .lt("assigned_at", cutoff48);
 
     // Use task_assignments table
+    const historyCutoff = taskHistoryCutoff();
     const { data: a } = await supabase
       .from("task_assignments")
       .select("*, task:tasks(*)")
       .eq("user_username", s.username)
+      .gte("assigned_at", historyCutoff)
       .order("assigned_at", { ascending: false });
 
-    const historyCutoff = taskHistoryCutoff();
     setMine(((a ?? []) as Assign[]).filter((assignment) => assignment.assigned_at >= historyCutoff));
 
     // Active takers count
-    const { data: counts } = await supabase
-      .from("task_assignments")
-      .select("task_id,status,task_run")
-      .in("status", ["assigned", "submitted"]);
+    const taskIds = (t ?? []).map((task: any) => String(task.id));
+    const { data: counts } = taskIds.length
+      ? await supabase
+          .from("task_assignments")
+          .select("task_id,task_run")
+          .in("status", ["assigned", "submitted"])
+          .in("task_id", taskIds)
+      : { data: [] as any[] };
 
     const map: Record<string, number> = {};
     const taskRuns = new Map((t ?? []).map((task: any) => [String(task.id), Number(task.run_number ?? 0)]));
@@ -242,7 +257,7 @@ function Dashboard() {
     }));
 
     setCommissionListings(marketplace as CommissionListing[]);
-  }, [nav]);
+  };
 
   useEffect(() => {
     load();
@@ -1292,7 +1307,6 @@ function Modal({
     document.body
   );
 }
-
 
 
 
