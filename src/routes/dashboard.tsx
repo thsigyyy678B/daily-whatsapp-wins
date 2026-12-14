@@ -19,6 +19,7 @@ import { isSponsoredActive, SPONSORED_UNLOCK_SETTING, sponsoredUnlockMinimum } f
 import { proofVerdict, readStatusViews, REUPLOAD_SCREENSHOT_MESSAGE } from "@/lib/proof-verification";
 import { instantoBenefit, useInstantoDelay } from "@/lib/instanto-delay";
 import { isDriveLinkPublic } from "@/lib/drive-access";
+import { TASK_HISTORY_DAYS, taskHistoryCutoff } from "@/lib/task-history";
 
 export const Route = createFileRoute("/dashboard")({
   head: () => ({
@@ -34,6 +35,8 @@ export const Route = createFileRoute("/dashboard")({
   component: Dashboard,
 });
 
+const CAPTION_TASK_MESSAGE = "Caption is a part of this task which you can get from our WhatsApp group. If caption is missing, task will be rejected.";
+
 type Task = {
   id: string;
   type: "free" | "paid";
@@ -45,6 +48,7 @@ type Task = {
   max_takers: number;
   ends_at?: string | null;
   district?: string | null;
+  caption_required?: boolean;
   commission_sale?: boolean;
   commission_phone?: string | null;
   commission_percent?: number | null;
@@ -166,7 +170,8 @@ function Dashboard() {
       .eq("user_username", s.username)
       .order("assigned_at", { ascending: false });
 
-    setMine((a ?? []) as Assign[]);
+    const historyCutoff = taskHistoryCutoff();
+    setMine(((a ?? []) as Assign[]).filter((assignment) => assignment.assigned_at >= historyCutoff));
 
     // Active takers count
     const { data: counts } = await supabase
@@ -415,7 +420,10 @@ function Dashboard() {
         {/* MY ACTIVE / RECENT TASKS */}
         {mine.length > 0 && (
           <section className="mb-10">
-            <h2 className="mb-4 text-lg font-bold">My Tasks</h2>
+            <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
+              <h2 className="text-lg font-bold">My Tasks</h2>
+              <p className="text-xs text-muted-foreground">Task history is shown for {TASK_HISTORY_DAYS} days.</p>
+            </div>
 
             <div className="grid gap-4 md:grid-cols-2">
               {mine.map((a) => (
@@ -428,6 +436,7 @@ function Dashboard() {
 
                     <div className="flex-1">
                       <div className="font-semibold">{a.task?.name}</div>
+                      {a.task?.caption_required === true && <div className="mt-2 rounded-xl border border-primary/30 bg-primary/10 p-3 text-xs leading-5 text-primary">{CAPTION_TASK_MESSAGE}</div>}
                       <div className="text-xs text-muted-foreground">
                         Views required: {a.task?.required_views} · Payout: ₹{a.task?.payout}
                       </div>
@@ -892,7 +901,7 @@ function TaskCard({
             </span>
           </div>
 
-          <div className="mt-3 font-semibold">{task.name}</div>
+          <div className="mt-3 flex flex-wrap items-center gap-2 font-semibold"><span>{task.name}</span>{task.caption_required === true && <span className="rounded-full border border-primary/40 bg-primary/10 px-2.5 py-1 text-[10px] font-semibold uppercase text-primary">Caption task</span>}</div>
 
           <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
             <span>Views required: {task.required_views}</span>
@@ -930,6 +939,8 @@ function TaskCard({
             <div className="text-xs">
               Status: <span className="text-primary">{assign.status}</span>
             </div>
+
+            {task.caption_required === true && <div className="rounded-2xl border border-primary/30 bg-primary/10 p-3 text-xs leading-5 text-primary">{CAPTION_TASK_MESSAGE}</div>}
 
             {task.commission_sale && (
               <div className="rounded-2xl border border-primary/30 bg-primary/10 p-3 text-xs text-primary-foreground/90">
@@ -1000,6 +1011,8 @@ function TaskCard({
         <Modal onClose={() => setOpen(false)}>
           <div className="space-y-4">
             <h3 className="text-lg font-bold">Assign Task: {task.name}</h3>
+
+            {task.caption_required === true && <div className="rounded-2xl border border-primary/30 bg-primary/10 p-4 text-sm leading-6 text-primary">{CAPTION_TASK_MESSAGE}</div>}
 
             <Field label="Your WhatsApp phone number (where you'll post status)">
               <input
@@ -1279,6 +1292,7 @@ function Modal({
     document.body
   );
 }
+
 
 
 
