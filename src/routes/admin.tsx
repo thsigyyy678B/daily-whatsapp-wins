@@ -11,13 +11,14 @@ import { TOPUP_HOLD_SETTING } from "@/lib/wallet-rules";
 import { INSTANTO_DELAY_SETTING, instantoDelayHours } from "@/lib/instanto-delay";
 import { supabase } from "@/lib/supabase";
 import { BACKUP_HOLD_MS, getWashoutCandidates, isCleanupDue } from "@/lib/washout";
+import { TASK_HISTORY_DAYS, taskHistoryCutoff } from "@/lib/task-history";
 import { DriveMedia } from "@/components/drive-media";
 import { getSession } from "@/lib/session";
 import { isMissingFn, staffCreds } from "@/lib/secure";
 import { toast } from "sonner";
 import { Field, inputCls } from "./login";
 import { getCommissionSalePackageName, isCommissionSalePackage } from "@/lib/commission-sale";
-import { CalendarClock, Plus, Trash2, Zap } from "lucide-react";
+import { CalendarClock, Plus, RefreshCw, Trash2, Zap } from "lucide-react";
 import {
   BUSINESS_COUNT_CHANGED_EVENT,
   calculateBusinessMonthlyDue,
@@ -44,7 +45,7 @@ export const Route = createFileRoute("/admin")({
   component: Admin,
 });
 
-const TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaigns", "Withdrawals", "Wallet Approvals", "Sponsored", "Save Money", "Report", "Backup", "Sub Admin", "Settings"] as const;
+const TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaigns", "Withdrawals", "Wallet Approvals", "Sponsored", "Save Money", "Report", "Video", "Backup", "Sub Admin", "Settings"] as const;
 const SUB_ADMIN_TABS = ["Users", "Tasks", "Submissions", "Businesses", "Campaigns", "Withdrawals", "Wallet Approvals", "Sponsored"] as const;
 const MAX_SUB_ADMINS = 5;
 type Tab = (typeof TABS)[number];
@@ -64,7 +65,7 @@ async function purgeInactiveUsers(): Promise<number> {
       .from("task_assignments")
       .delete()
       .in("status", ["approved", "rejected"])
-      .lt("assigned_at", new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString());
+      .lt("assigned_at", taskHistoryCutoff());
 
     const toDelete = await getWashoutCandidates(
       (from, to) => supabase.from("app_users")
@@ -278,6 +279,7 @@ function Admin() {
           {tab === "Sponsored" && <SponsoredTab />}
           {tab === "Save Money" && <SaveMoneyTab />}
           {tab === "Report" && <AdminReport />}
+          {tab === "Video" && <VideoTab />}
           {tab === "Backup" && <BackupTab onUsersChanged={refreshCounts} />}
           {tab === "Sub Admin" && <SubAdminTab />}
           {tab === "Settings" && <SettingsTab />}
@@ -318,7 +320,7 @@ function SearchBox({ value, onChange, placeholder }: { value: string; onChange: 
 type AdminFilter = "all" | "most_success" | "most_fail" | "premium";
 
 function adminFlagText(u: any): string {
-  return `${u?.admin_tag === "most_success" ? "most success" : ""} ${u?.admin_tag === "most_fail" ? "most fail" : ""} ${isPremiumActive(u) ? "premium" : ""}`;
+  return `${u?.admin_tag === "most_success" ? "most success" : ""} ${u?.admin_tag === "most_fail" ? "most fail" : ""} ${isPremiumActive(u) ? "premium" : ""} ${u?.instanto_pro === true ? "instanto pro" : ""}`;
 }
 
 function matchesAdminFilter(u: any, filter: AdminFilter): boolean {
@@ -457,6 +459,7 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
   const [deleting, setDeleting] = useState(false);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<AdminFilter>("all");
+  const [instantoFilter, setInstantoFilter] = useState<"all" | "instanto" | "non_instanto">("all");
   const [premiumTarget, setPremiumTarget] = useState<any | null>(null);
   const [premiumDuration, setPremiumDuration] = useState<PremiumDuration>("1m");
   const [savingPremium, setSavingPremium] = useState(false);
@@ -541,13 +544,21 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
   }
 
   const visibleRows = rows.filter((u) =>
-    matchesAdminFilter(u, filter) && matchesSearch(q, [u.username, u.name, u.phone, adminFlagText(u)], [u.created_at]),
+    matchesAdminFilter(u, filter)
+    && (instantoFilter === "all" || (instantoFilter === "instanto") === (u.instanto_pro === true))
+    && matchesSearch(q, [u.username, u.name, u.phone, adminFlagText(u)], [u.created_at]),
   );
 
   return (
     <div className="space-y-4">
-      <SearchBox value={q} onChange={setQ} placeholder="Search username, name, tag, premium or date" />
+      <SearchBox value={q} onChange={setQ} placeholder="Search username, name, instanto, tag, premium or date" />
       <AdminFilterChips value={filter} onChange={setFilter} />
+      <div className="flex flex-wrap items-center gap-2" aria-label="Filter users by Instanto Pro">
+        <span className="mr-1 text-xs font-semibold text-muted-foreground">Instanto:</span>
+        {([["all", "All"], ["instanto", "Instanto Pro"], ["non_instanto", "Non-Instanto"]] as const).map(([value, label]) => (
+          <button key={value} type="button" onClick={() => setInstantoFilter(value)} className={`rounded-full border px-3 py-1 text-xs font-semibold ${instantoFilter === value ? "border-primary bg-primary/15 text-primary" : "border-border bg-secondary/40 text-muted-foreground"}`}>{label}</button>
+        ))}
+      </div>
       <div className="text-sm text-muted-foreground">{visibleRows.length} of {rows.length} registered earners</div>
       <div className="overflow-x-auto rounded-2xl border border-border">
         <table className="w-full text-left text-sm">
@@ -751,6 +762,7 @@ function TasksTab() {
     max_takers: "",
     ends_on: "",
     district: "",
+    caption_required: false,
     commission_sale: false,
     commission_phone: "",
     commission_percent: "",
@@ -760,6 +772,7 @@ function TasksTab() {
   const [rescheduleTarget, setRescheduleTarget] = useState<any | null>(null);
   const [rescheduleDate, setRescheduleDate] = useState("");
   const [rescheduling, setRescheduling] = useState(false);
+  const [captionBusy, setCaptionBusy] = useState("");
 
   const load = () => supabase.from("tasks").select("*").order("created_at", { ascending: false }).then(({ data }) => setRows(data ?? []));
   useEffect(() => { load(); }, []);
@@ -779,6 +792,7 @@ function TasksTab() {
       payout: Number(f.payout),
       unlock_amount: type === "paid" ? Number(f.unlock_amount) : 0,
       max_takers: Math.max(0, Number(f.max_takers) || 0),
+      caption_required: Boolean(f.caption_required),
       commission_sale: Boolean(f.commission_sale),
       commission_phone: f.commission_sale ? f.commission_phone.trim() : null,
       commission_percent: f.commission_sale ? Number(f.commission_percent) || 0 : null,
@@ -797,6 +811,7 @@ function TasksTab() {
         max_takers: "",
         ends_on: "",
         district: "",
+        caption_required: false,
         commission_sale: false,
         commission_phone: "",
         commission_percent: "",
@@ -875,6 +890,16 @@ function TasksTab() {
     await load();
   }
 
+  async function toggleCaption(task: any) {
+    if (captionBusy) return;
+    setCaptionBusy(String(task.id));
+    const { error } = await supabase.from("tasks").update({ caption_required: task.caption_required !== true }).eq("id", task.id);
+    setCaptionBusy("");
+    if (error) { toast.error(error.message); return; }
+    toast.success(task.caption_required === true ? "Caption task turned off" : "Caption task enabled");
+    await load();
+  }
+
   return (
     <div className="space-y-6">
       <div className="glass rounded-3xl p-6">
@@ -892,6 +917,14 @@ function TasksTab() {
           <Field label="Max takers (0 = unlimited)"><input type="number" className={inputCls} value={f.max_takers} onChange={(e) => setF({ ...f, max_takers: e.target.value })} /></Field>
           <Field label="End date (optional — no new takers after this day)"><input type="date" className={inputCls} value={f.ends_on} onChange={(e) => setF({ ...f, ends_on: e.target.value })} /></Field>
           <Field label="District (optional — only Save Money users of this district)"><DistrictSelect value={f.district} onChange={(v) => setF({ ...f, district: v })} /></Field>
+        </div>
+
+        <div className="mt-4 rounded-2xl border border-border/50 bg-background/30 p-4">
+          <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+            <input type="checkbox" className="h-4 w-4 rounded accent-primary" checked={f.caption_required} onChange={(e) => setF({ ...f, caption_required: e.target.checked })} />
+            <span>Caption task</span>
+          </label>
+          <p className="mt-2 text-xs text-muted-foreground">Earners will be told that the caption is required and available from your WhatsApp group.</p>
         </div>
 
         <div className="mt-4 rounded-2xl border border-border/50 bg-background/30 p-4">
@@ -947,6 +980,10 @@ function TasksTab() {
                 </div>
               </div>
               <div className="mt-2 text-xs text-muted-foreground">₹{t.payout} · {t.required_views}+ views{t.type === "paid" && ` · unlock ₹${t.unlock_amount}`}</div>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                {t.caption_required === true && <span className="rounded-full border border-primary/40 bg-primary/10 px-2.5 py-1 text-[11px] font-semibold text-primary">Caption task</span>}
+                <button type="button" disabled={captionBusy === String(t.id)} onClick={() => toggleCaption(t)} className="rounded-full border border-border px-2.5 py-1 text-[11px] font-semibold text-muted-foreground disabled:opacity-60">{captionBusy === String(t.id) ? "Saving…" : t.caption_required === true ? "Turn off caption task" : "Enable caption task"}</button>
+              </div>
               {t.district && <div className="mt-1 text-xs font-semibold text-amber-200">📍 {t.district} · Save Money district task</div>}
               {t.ends_at && <div className={`mt-1 text-xs font-semibold ${new Date(t.ends_at).getTime() <= Date.now() ? "text-rose-400" : "text-primary"}`}>{new Date(t.ends_at).getTime() <= Date.now() ? "Ended" : "Ends"} {new Date(t.ends_at).toLocaleDateString()}</div>}
               {t.rescheduled_at && <div className="mt-1 text-[11px] text-muted-foreground">Run {Number(t.run_number ?? 0) + 1} · Rescheduled {new Date(t.rescheduled_at).toLocaleString()}</div>}
@@ -1079,7 +1116,7 @@ function ArchiveBar() {
   const [list, setList] = useState<any[]>([]);
 
   const load = async () => {
-    const cutoff = new Date(Date.now() - 30 * 86400000).toISOString();
+    const cutoff = taskHistoryCutoff();
     const { data } = await supabase
       .from("task_assignments")
       .select("*, task:tasks(*)")
@@ -1105,7 +1142,7 @@ function ArchiveBar() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `task-archive-last-30-days-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `task-archive-last-${TASK_HISTORY_DAYS}-days-${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -1116,7 +1153,7 @@ function ArchiveBar() {
     <div className="glass flex flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
         <div className="font-display text-sm font-bold">Archive & Cleanup</div>
-        <div className="text-xs text-muted-foreground">{list.length} completed records from the last 30 days · older records are deleted automatically</div>
+        <div className="text-xs text-muted-foreground">{list.length} completed records from the last {TASK_HISTORY_DAYS} days · older records are deleted automatically</div>
       </div>
       <div className="flex flex-wrap gap-2">
         <button onClick={download} className="rounded-lg bg-primary px-3 py-1.5 text-sm font-semibold text-primary-foreground">Download CSV Archive</button>
@@ -1143,6 +1180,9 @@ function SubmissionsTab() {
   const [overriding, setOverriding] = useState<string | null>(null);
   const [approveTarget, setApproveTarget] = useState<any | null>(null);
   const [shotCheckOff, setShotCheckOff] = useState(false);
+  const [taskTypeFilter, setTaskTypeFilter] = useState<"all" | "free" | "paid">("all");
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [dismissing, setDismissing] = useState(false);
   useEffect(() => {
     supabase.from("settings").select("value").eq("key", "screenshot_verification_off").maybeSingle()
       .then(({ data }) => setShotCheckOff(data?.value === true || data?.value === "true"));
@@ -1160,10 +1200,12 @@ function SubmissionsTab() {
     const { data } = await supabase
       .from("task_assignments")
       .select("*, task:tasks(*)")
+      .is("admin_hidden_at", null)
       .or("status.eq.submitted,verification_status.not.is.null")
       .order("submitted_at", { ascending: false })
       .limit(1000);
     setRows(data ?? []);
+    setSelected(new Set());
     const names = Array.from(new Set((data ?? []).map((a: any) => a.user_username)));
     if (names.length) {
       const { data: us } = await supabase.from("app_users").select("username,name,admin_tag,is_premium,premium_expires_at,instanto_pro").in("username", names);
@@ -1228,12 +1270,43 @@ function SubmissionsTab() {
   }
 
   const visibleRows = rows
+    .filter((a) => taskTypeFilter === "all" || (a.task?.type ?? "free") === taskTypeFilter)
     .filter((a) => matchesAdminFilter(userFlags[a.user_username], filter))
     .filter((a) => matchesSearch(q, [a.user_username, a.task?.name, a.whatsapp_number, adminFlagText(userFlags[a.user_username])], [a.submitted_at, a.assigned_at]))
     .sort((a, b) => Number(userFlags[b.user_username]?.admin_tag === "most_success") - Number(userFlags[a.user_username]?.admin_tag === "most_success"));
 
   const resultRows = visibleRows.filter((a) => automaticSubmissionState(a) === resultFilter);
   const groupedRows = resultRows;
+  const selectedRows = groupedRows.filter((a) => selected.has(String(a.id)));
+  const allSelected = groupedRows.length > 0 && selectedRows.length === groupedRows.length;
+
+  function toggleSelected(id: string) {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleAll() {
+    setSelected((current) => {
+      const next = new Set(current);
+      groupedRows.forEach((a) => { if (allSelected) next.delete(String(a.id)); else next.add(String(a.id)); });
+      return next;
+    });
+  }
+
+  async function dismissSelected() {
+    if (dismissing || selectedRows.length === 0) return;
+    setDismissing(true);
+    const ids = selectedRows.map((a) => String(a.id));
+    const { error } = await supabase.from("task_assignments").update({ admin_hidden_at: new Date().toISOString() }).in("id", ids);
+    setDismissing(false);
+    if (error) { toast.error(error.message); return; }
+    setRows((current) => current.filter((a) => !ids.includes(String(a.id))));
+    setSelected(new Set());
+    toast.success("Removed from admin submissions; earner task history is unchanged");
+  }
 
   return (
     <div className="space-y-4">
@@ -1244,6 +1317,15 @@ function SubmissionsTab() {
       </div>
       <SearchBox value={q} onChange={setQ} placeholder="Search username, task, tag, premium or date" />
       <AdminFilterChips value={filter} onChange={setFilter} />
+      <div className="flex flex-wrap items-center gap-2" aria-label="Filter submissions by task type">
+        <span className="mr-1 text-xs font-semibold text-muted-foreground">Task type:</span>
+        {([["all", "All"], ["free", "Free"], ["paid", "Sponsored"]] as const).map(([value, label]) => <button key={value} type="button" onClick={() => setTaskTypeFilter(value)} className={`rounded-full border px-4 py-1.5 text-xs font-semibold ${taskTypeFilter === value ? "border-primary bg-primary/15 text-primary" : "border-border bg-secondary/40 text-muted-foreground"}`}>{label}</button>)}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/40 p-3">
+        <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" className="h-4 w-4 accent-primary" checked={allSelected} onChange={toggleAll} />Select all <span className="font-normal text-muted-foreground">({selectedRows.length} selected)</span></label>
+        <button type="button" disabled={dismissing || selectedRows.length === 0} onClick={dismissSelected} className="rounded-lg border border-destructive/40 px-3 py-1.5 text-sm font-semibold text-destructive-foreground disabled:opacity-50">{dismissing ? "Deleting…" : "Delete selected"}</button>
+        <p className="w-full text-xs text-muted-foreground">Delete hides submissions from this admin page only. They remain in the earner’s task history for {TASK_HISTORY_DAYS} days.</p>
+      </div>
       <div className="text-sm text-muted-foreground">{groupedRows.length} submissions in this view</div>
       <div className="flex flex-wrap gap-2">
         {([
@@ -1260,9 +1342,20 @@ function SubmissionsTab() {
           const review = submissionReview(a);
           const viewDifference = review.submittedViews - review.requiredViews;
           const submitter = userFlags[a.user_username];
+          const submissionState = automaticSubmissionState(a);
+          const submissionOutline =
+            submissionState === "rejected"
+              ? { outline: "2px solid var(--color-destructive)", outlineOffset: "-1px" }
+              : submissionState === "approved"
+                ? { outline: "2px solid var(--color-primary)", outlineOffset: "-1px" }
+                : undefined;
 
           return (
-            <div key={a.id} className="glass rounded-2xl p-4">
+            <div key={a.id} className="glass rounded-2xl p-4" style={submissionOutline}>
+              <div className="mb-3 flex items-center justify-between gap-3 border-b border-border pb-3">
+                <label className="flex items-center gap-2 text-xs font-semibold"><input type="checkbox" className="h-4 w-4 accent-primary" checked={selected.has(String(a.id))} onChange={() => toggleSelected(String(a.id))} />Select submission</label>
+                <span className="rounded-full border border-border px-2.5 py-1 text-[10px] font-semibold uppercase text-muted-foreground">{a.task?.type === "paid" ? "Sponsored" : "Free"}</span>
+              </div>
               <div className="flex flex-col gap-4 sm:flex-row">
                 <button
                   type="button"
@@ -1446,6 +1539,97 @@ function SubmissionsTab() {
         </ModalAdmin>
       )}
     </div>
+  );
+}
+
+function VideoTab() {
+  const [rows, setRows] = useState<any[]>([]);
+  const [users, setUsers] = useState<Record<string, { name: string; district: string | null }>>({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const assignments: any[] = [];
+      for (let offset = 0; ; offset += 1000) {
+        const { data, error: readError } = await supabase.from("task_assignments")
+          .select("id,user_username,assigned_at,task:tasks(payout)")
+          .gte("assigned_at", taskHistoryCutoff())
+          .order("assigned_at", { ascending: false })
+          .order("id")
+          .range(offset, offset + 999);
+        if (readError) throw new Error("Unable to load the 15-day task summary. Please try again.");
+        const page = data ?? [];
+        assignments.push(...page);
+        if (page.length < 1000) break;
+      }
+
+      const names = Array.from(new Set(assignments.map((row) => String(row.user_username))));
+      const userMap: Record<string, { name: string; district: string | null }> = {};
+      for (let index = 0; index < names.length; index += 100) {
+        const { data, error: userError } = await supabase.from("app_users")
+          .select("username,name,district")
+          .in("username", names.slice(index, index + 100));
+        if (userError) throw new Error("Unable to load earner names and districts. Please try again.");
+        (data ?? []).forEach((user: any) => { userMap[String(user.username)] = { name: String(user.name ?? "Name unavailable"), district: user.district ?? null }; });
+      }
+      setRows(assignments);
+      setUsers(userMap);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to load the Video summary.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const grouped = new Map<string, { name: string; district: string; tasks: number; profit: number }>();
+  rows.forEach((row) => {
+    const username = String(row.user_username);
+    const user = users[username];
+    const current = grouped.get(username) ?? { name: user?.name ?? "Name unavailable", district: user?.district?.trim() || "Not added", tasks: 0, profit: 0 };
+    const payout = Number(row.task?.payout);
+    current.tasks += 1;
+    current.profit += Number.isFinite(payout) && payout > 0 ? payout : 0;
+    grouped.set(username, current);
+  });
+  const aggregates = Array.from(grouped.values()).sort((a, b) => b.tasks - a.tasks || b.profit - a.profit || a.name.localeCompare(b.name));
+  const totalProfit = aggregates.reduce((sum, row) => sum + row.profit, 0);
+
+  return (
+    <section className="space-y-6" aria-label="Video task summary for the last 15 days">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-2xl font-bold">Video</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Task activity and payout totals for the last {TASK_HISTORY_DAYS} days.</p>
+        </div>
+        <button type="button" onClick={() => void load()} disabled={loading} className="btn-soft"><RefreshCw className={loading ? "h-4 w-4 animate-spin" : "h-4 w-4"} />Refresh</button>
+      </header>
+
+      {error ? <div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive-foreground">{error}</div> : loading ? <div role="status" className="py-16 text-center text-sm text-muted-foreground">Loading 15-day summary…</div> : <>
+        <div className="grid gap-4 sm:grid-cols-3">
+          {[
+            { label: "Total users", value: grouped.size.toLocaleString("en-IN"), note: "Users who took tasks in this period" },
+            { label: "Total tasks taken", value: rows.length.toLocaleString("en-IN"), note: "All task assignments in this period" },
+            { label: "Total profit", value: `₹${totalProfit.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`, note: "Task payouts only · sponsored unlock amounts excluded" },
+          ].map((item) => <div key={item.label} className="glass rounded-2xl p-5"><div className="text-sm text-muted-foreground">{item.label}</div><div className="mt-3 font-display text-3xl font-bold tabular-nums">{item.value}</div><p className="mt-2 text-xs leading-5 text-muted-foreground">{item.note}</p></div>)}
+        </div>
+
+        <div className="overflow-x-auto rounded-2xl border border-border">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-secondary/40 text-xs uppercase text-muted-foreground"><tr><th className="p-4">Name</th><th className="p-4">District</th><th className="p-4">Tasks taken</th><th className="p-4">Profit</th></tr></thead>
+            <tbody className="divide-y divide-border">
+              {aggregates.map((row, index) => <tr key={`${row.name}-${row.district}-${index}`}><td className="p-4 font-semibold">{row.name}</td><td className="p-4 text-muted-foreground">{row.district}</td><td className="p-4 tabular-nums">{row.tasks.toLocaleString("en-IN")}</td><td className="p-4 font-semibold text-primary tabular-nums">₹{row.profit.toLocaleString("en-IN", { maximumFractionDigits: 2 })}</td></tr>)}
+            </tbody>
+          </table>
+          {aggregates.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">No tasks were taken in the last {TASK_HISTORY_DAYS} days.</p>}
+        </div>
+        <p className="text-xs text-muted-foreground">Only names and districts are shown. Mobile numbers and usernames are hidden. Profit is calculated from task payouts, without sponsored unlock amounts.</p>
+      </>}
+    </section>
   );
 }
 
@@ -2134,4 +2318,3 @@ function SubAdminTab() {
     </div>
   );
 }
-
