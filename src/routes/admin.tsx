@@ -12,6 +12,7 @@ import { INSTANTO_DELAY_SETTING, instantoDelayHours } from "@/lib/instanto-delay
 import { supabase } from "@/lib/supabase";
 import { BACKUP_HOLD_MS, getWashoutCandidates, isCleanupDue } from "@/lib/washout";
 import { TASK_HISTORY_DAYS, taskHistoryCutoff } from "@/lib/task-history";
+import { SCRATCH_FIRST_MIN, SCRATCH_HISTORY_DAYS, SCRATCH_REPEAT_MIN, SCRATCH_SETTING, scratchConfig, scratchHistoryCutoff, type ScratchConfig, type ScratchReward } from "@/lib/scratch-card";
 import { netTaskProfit } from "@/lib/admin-report";
 import { DriveMedia } from "@/components/drive-media";
 import { getSession } from "@/lib/session";
@@ -357,6 +358,7 @@ function BackupTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
   const [rows, setRows] = useState<any[] | null>(null);
   const [lastTask, setLastTask] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
+  const [q, setQ] = useState("");
 
   const load = useCallback(async () => {
     const { data, error } = await supabase.from("app_users")
@@ -396,11 +398,15 @@ function BackupTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
   }
 
   if (rows === null) return <p className="text-sm text-muted-foreground">Loading…</p>;
+  const visibleRows = rows.filter((u) => matchesSearch(q, [u.username, u.name, u.phone], [u.created_at, u.washed_out_at]));
   return (
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">Washed-out accounts stay here for 48 hours before permanent deletion. Recover brings the account back with the same wallet and tasks.</p>
+      <SearchBox value={q} onChange={setQ} placeholder="Search username, name, phone or date" />
+      {rows.length > 0 && <div className="text-xs text-muted-foreground">{visibleRows.length} of {rows.length} accounts in backup</div>}
       {rows.length === 0 && <p className="text-sm text-muted-foreground">No accounts in backup.</p>}
-      {rows.map((u) => {
+      {rows.length > 0 && visibleRows.length === 0 && <p className="text-sm text-muted-foreground">No matching accounts in backup.</p>}
+      {visibleRows.map((u) => {
         const deleteAt = Date.parse(u.washed_out_at) + BACKUP_HOLD_MS;
         const hoursLeft = Math.max(0, Math.ceil((deleteAt - Date.now()) / 3600000));
         const last = lastTask[u.username];
@@ -465,6 +471,22 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
   const [premiumDuration, setPremiumDuration] = useState<PremiumDuration>("1m");
   const [savingPremium, setSavingPremium] = useState(false);
   const [instantoBusy, setInstantoBusy] = useState("");
+  const [scratches, setScratches] = useState<Record<string, number>>({});
+
+  const loadScratches = useCallback(async () => {
+    const counts: Record<string, number> = {};
+    const since = scratchHistoryCutoff();
+    for (let page = 0; page < 20; page++) {
+      const { data, error } = await supabase.from("scratch_cards").select("user_username")
+        .gte("scratched_at", since).order("scratched_at", { ascending: true }).order("id", { ascending: true })
+        .range(page * 1000, page * 1000 + 999);
+      if (error || !data) break;
+      for (const r of data as any[]) counts[r.user_username] = (counts[r.user_username] ?? 0) + 1;
+      if (data.length < 1000) break;
+    }
+    setScratches(counts);
+  }, []);
+  useEffect(() => { loadScratches(); }, [loadScratches]);
 
   const load = useCallback(async () => {
     await supabase.from("app_users")
@@ -588,6 +610,9 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
                     {u.district ? `District: ${u.district}` : "District: not added"}
                   </div>
                   <SaveMoneyTag show={u.save_money === true} />
+                  <div className="mt-1 text-[11px] text-muted-foreground">
+                    Scratches (last {SCRATCH_HISTORY_DAYS} days): <b className={scratches[u.username] ? "text-primary" : "text-foreground"}>{scratches[u.username] ?? 0}</b>
+                  </div>
                 </td>
                 <td className="p-3">{u.phone}</td>
                 <td className="p-3 text-xs text-muted-foreground">{new Date(u.created_at).toLocaleString()}</td>
@@ -2117,6 +2142,8 @@ function SettingsTab() {
         </div>
       </Section>
 
+      <ScratchCardSettings value={s[SCRATCH_SETTING]} onSaved={load} />
+
       <Section title="Payment details">
         <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
           <Field label="Single UPI ID (used for QR code generation)"><input className={inputCls} value={s.upi_id ?? ""} onChange={(e) => upd("upi_id", e.target.value)} /></Field>
@@ -2220,6 +2247,66 @@ function SettingsTab() {
   );
 }
 
+function ScratchCardSettings({ value, onSaved }: { value: unknown; onSaved: () => void }) {
+  const [cfg, setCfg] = useState<ScratchConfig>(() => scratchConfig(value));
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setCfg(scratchConfig(value)); }, [value]);
+
+  async function saveConfig(next: ScratchConfig) {
+    if (busy) return;
+    if (next.first_type === "cashback" && !(next.first_amount > 0)) { toast.error("Enter the cashback amount for the first card"); return; }
+    if (next.repeat_type === "cashback" && !(next.repeat_amount > 0)) { toast.error("Enter the cashback amount for the next cards"); return; }
+    setBusy(true);
+    const { error } = await supabase.rpc("dwc_set_scratch_config" as any, {
+      ...staffCreds(), p_enabled: next.enabled,
+      p_first_type: next.first_type, p_first_amount: next.first_type === "cashback" ? next.first_amount : 0,
+      p_repeat_type: next.repeat_type, p_repeat_amount: next.repeat_type === "cashback" ? next.repeat_amount : 0,
+    } as any);
+    setBusy(false);
+    if (error) { toast.error(isMissingFn(error) ? "Run the scratch card SQL update first." : error.message); return; }
+    toast.success("Scratch card settings saved");
+    onSaved();
+  }
+
+  const rule = (label: string, hint: string, typeKey: "first_type" | "repeat_type", amountKey: "first_amount" | "repeat_amount") => (
+    <div className="rounded-2xl border border-border bg-background/40 p-4">
+      <div className="text-sm font-semibold">{label}</div>
+      <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <Field label="Gift type">
+          <select className={inputCls} value={cfg[typeKey]} onChange={(e) => setCfg((c) => ({ ...c, [typeKey]: e.target.value as ScratchReward }))}>
+            <option value="cashback">Cashback</option>
+            <option value="gift">Physical gift</option>
+          </select>
+        </Field>
+        {cfg[typeKey] === "cashback" && (
+          <Field label="Cashback amount (₹)">
+            <input type="number" min="0.01" step="0.01" className={inputCls} value={cfg[amountKey] || ""} onChange={(e) => setCfg((c) => ({ ...c, [amountKey]: Number(e.target.value) }))} />
+          </Field>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <Section title="Scratch card">
+      <label className="flex cursor-pointer items-start gap-3 text-sm font-medium">
+        <input type="checkbox" className="mt-0.5 h-4 w-4 rounded accent-primary" checked={cfg.enabled} onChange={(e) => setCfg((c) => ({ ...c, enabled: e.target.checked }))} />
+        <span>
+          Turn on scratch cards
+          <span className="mt-1 block text-xs font-normal text-muted-foreground">When on, earners get scratch cards in their Bonus tab. When off, the Bonus tab stays but no new cards are given or shown.</span>
+        </span>
+      </label>
+      <div className="mt-4 grid gap-3">
+        {rule(`First card — ₹${SCRATCH_FIRST_MIN} top-up`, `Unlocked by the earner's first approved top-up of ₹${SCRATCH_FIRST_MIN} or more.`, "first_type", "first_amount")}
+        {rule(`Next cards — ₹${SCRATCH_REPEAT_MIN.toLocaleString("en-IN")} or above top-up`, `After the first card, every approved top-up of ₹${SCRATCH_REPEAT_MIN.toLocaleString("en-IN")} or more unlocks one more card.`, "repeat_type", "repeat_amount")}
+      </div>
+      <button disabled={busy} className="btn-premium mt-4 disabled:opacity-60" onClick={() => saveConfig(cfg)}>{busy ? "Saving…" : "Save scratch card settings"}</button>
+      <p className="mt-3 text-xs text-muted-foreground">Cashback is credited to the wallet the moment the earner scratches. Physical gift winners send their address to your WhatsApp number above.</p>
+    </Section>
+  );
+}
+
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="glass rounded-3xl p-6">
@@ -2317,3 +2404,4 @@ function SubAdminTab() {
     </div>
   );
 }
+
