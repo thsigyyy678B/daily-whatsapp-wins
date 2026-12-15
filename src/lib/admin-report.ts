@@ -2,6 +2,13 @@ export type ReportEvent = { created_at: string };
 export type ReportSubmission = { submitted_at: string; views: number | string | null };
 export type ReportPayout = ReportEvent & { amount: number | string | null };
 
+export function netTaskProfit(payout: number | string | null | undefined, unlockAmount: number | string | null | undefined) {
+  const earnings = Number(payout);
+  if (!Number.isFinite(earnings) || earnings <= 0) return 0;
+  const unlock = Number(unlockAmount);
+  return earnings - (Number.isFinite(unlock) && unlock > 0 ? unlock : 0);
+}
+
 export function buildProfitReport(packages: ReportPayout[], sponsoredRevenue: number, rejectedAmount: number, totalPayout: number, now = new Date()) {
   const { start, end } = reportWindow(now);
   const businessPackages = packages.reduce((sum, purchase) => {
