@@ -12,6 +12,7 @@ import {
   X,
   BarChart3,
   UserRound,
+  Gift,
 } from "lucide-react";
 
 export function SiteHeader() {
@@ -134,6 +135,9 @@ export function SiteHeader() {
                   <Link to="/wallet" className="btn-soft">
                     <Wallet className="h-4 w-4" /> Wallet
                   </Link>
+                  <Link to="/bonus" className="btn-soft">
+                    <Gift className="h-4 w-4" /> Bonus
+                  </Link>
                   <Link to="/profile" className="btn-soft">
                     <UserRound className="h-4 w-4" /> Profile
                   </Link>
@@ -190,6 +194,9 @@ export function SiteHeader() {
                     <>
                     <Link to="/wallet" className="btn-soft w-full">
                       <Wallet className="h-4 w-4" /> Wallet
+                    </Link>
+                    <Link to="/bonus" className="btn-soft w-full">
+                      <Gift className="h-4 w-4" /> Bonus
                     </Link>
                     <Link to="/profile" className="btn-soft w-full">
                       <UserRound className="h-4 w-4" /> Profile
