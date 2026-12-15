@@ -12,6 +12,7 @@ import { INSTANTO_DELAY_SETTING, instantoDelayHours } from "@/lib/instanto-delay
 import { supabase } from "@/lib/supabase";
 import { BACKUP_HOLD_MS, getWashoutCandidates, isCleanupDue } from "@/lib/washout";
 import { TASK_HISTORY_DAYS, taskHistoryCutoff } from "@/lib/task-history";
+import { netTaskProfit } from "@/lib/admin-report";
 import { DriveMedia } from "@/components/drive-media";
 import { getSession } from "@/lib/session";
 import { isMissingFn, staffCreds } from "@/lib/secure";
@@ -1342,11 +1343,10 @@ function SubmissionsTab() {
           const review = submissionReview(a);
           const viewDifference = review.submittedViews - review.requiredViews;
           const submitter = userFlags[a.user_username];
-          const submissionState = automaticSubmissionState(a);
           const submissionOutline =
-            submissionState === "rejected"
+            a.verification_status === "rejected"
               ? { outline: "2px solid var(--color-destructive)", outlineOffset: "-1px" }
-              : submissionState === "approved"
+              : a.verification_status === "approved"
                 ? { outline: "2px solid var(--color-primary)", outlineOffset: "-1px" }
                 : undefined;
 
@@ -1555,7 +1555,7 @@ function VideoTab() {
       const assignments: any[] = [];
       for (let offset = 0; ; offset += 1000) {
         const { data, error: readError } = await supabase.from("task_assignments")
-          .select("id,user_username,assigned_at,task:tasks(payout)")
+          .select("id,user_username,assigned_at,task:tasks(payout,unlock_amount)")
           .gte("assigned_at", taskHistoryCutoff())
           .order("assigned_at", { ascending: false })
           .order("id")
@@ -1591,9 +1591,8 @@ function VideoTab() {
     const username = String(row.user_username);
     const user = users[username];
     const current = grouped.get(username) ?? { name: user?.name ?? "Name unavailable", district: user?.district?.trim() || "Not added", tasks: 0, profit: 0 };
-    const payout = Number(row.task?.payout);
     current.tasks += 1;
-    current.profit += Number.isFinite(payout) && payout > 0 ? payout : 0;
+    current.profit += netTaskProfit(row.task?.payout, row.task?.unlock_amount);
     grouped.set(username, current);
   });
   const aggregates = Array.from(grouped.values()).sort((a, b) => b.tasks - a.tasks || b.profit - a.profit || a.name.localeCompare(b.name));
@@ -1614,20 +1613,20 @@ function VideoTab() {
           {[
             { label: "Total users", value: grouped.size.toLocaleString("en-IN"), note: "Users who took tasks in this period" },
             { label: "Total tasks taken", value: rows.length.toLocaleString("en-IN"), note: "All task assignments in this period" },
-            { label: "Total profit", value: `₹${totalProfit.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`, note: "Task payouts only · sponsored unlock amounts excluded" },
+            { label: "Total net profit", value: `₹${totalProfit.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`, note: "Task payouts minus sponsored unlock amounts" },
           ].map((item) => <div key={item.label} className="glass rounded-2xl p-5"><div className="text-sm text-muted-foreground">{item.label}</div><div className="mt-3 font-display text-3xl font-bold tabular-nums">{item.value}</div><p className="mt-2 text-xs leading-5 text-muted-foreground">{item.note}</p></div>)}
         </div>
 
         <div className="overflow-x-auto rounded-2xl border border-border">
           <table className="w-full text-left text-sm">
-            <thead className="bg-secondary/40 text-xs uppercase text-muted-foreground"><tr><th className="p-4">Name</th><th className="p-4">District</th><th className="p-4">Tasks taken</th><th className="p-4">Profit</th></tr></thead>
+            <thead className="bg-secondary/40 text-xs uppercase text-muted-foreground"><tr><th className="p-4">Name</th><th className="p-4">District</th><th className="p-4">Tasks taken</th><th className="p-4">Net profit</th></tr></thead>
             <tbody className="divide-y divide-border">
               {aggregates.map((row, index) => <tr key={`${row.name}-${row.district}-${index}`}><td className="p-4 font-semibold">{row.name}</td><td className="p-4 text-muted-foreground">{row.district}</td><td className="p-4 tabular-nums">{row.tasks.toLocaleString("en-IN")}</td><td className="p-4 font-semibold text-primary tabular-nums">₹{row.profit.toLocaleString("en-IN", { maximumFractionDigits: 2 })}</td></tr>)}
             </tbody>
           </table>
           {aggregates.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">No tasks were taken in the last {TASK_HISTORY_DAYS} days.</p>}
         </div>
-        <p className="text-xs text-muted-foreground">Only names and districts are shown. Mobile numbers and usernames are hidden. Profit is calculated from task payouts, without sponsored unlock amounts.</p>
+        <p className="text-xs text-muted-foreground">Only names and districts are shown. Mobile numbers and usernames are hidden. Net profit is the task payout minus the sponsored unlock amount.</p>
       </>}
     </section>
   );
