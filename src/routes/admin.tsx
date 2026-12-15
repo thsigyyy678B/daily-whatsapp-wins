@@ -2276,7 +2276,7 @@ function ScratchCardSettings({ value, onSaved }: { value: unknown; onSaved: () =
         <Field label="Gift type">
           <select className={inputCls} value={cfg[typeKey]} onChange={(e) => setCfg((c) => ({ ...c, [typeKey]: e.target.value as ScratchReward }))}>
             <option value="cashback">Cashback</option>
-            <option value="gift">Physical gift</option>
+            <option value="gift">Free +5 days sponsored task extension</option>
           </select>
         </Field>
         {cfg[typeKey] === "cashback" && (
@@ -2302,7 +2302,7 @@ function ScratchCardSettings({ value, onSaved }: { value: unknown; onSaved: () =
         {rule(`Next cards — ₹${SCRATCH_REPEAT_MIN.toLocaleString("en-IN")} or above top-up`, `After the first card, every approved top-up of ₹${SCRATCH_REPEAT_MIN.toLocaleString("en-IN")} or more unlocks one more card.`, "repeat_type", "repeat_amount")}
       </div>
       <button disabled={busy} className="btn-premium mt-4 disabled:opacity-60" onClick={() => saveConfig(cfg)}>{busy ? "Saving…" : "Save scratch card settings"}</button>
-      <p className="mt-3 text-xs text-muted-foreground">Cashback is credited to the wallet the moment the earner scratches. Physical gift winners send their address to your WhatsApp number above.</p>
+      <p className="mt-3 text-xs text-muted-foreground">Cashback is credited to the wallet the moment the earner scratches. Winners of the free +5 days sponsored task extension message your WhatsApp number above with their user ID and a screenshot, so you can extend their sponsored access.</p>
     </Section>
   );
 }
