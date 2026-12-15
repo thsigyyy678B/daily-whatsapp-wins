@@ -1,22 +1,20 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { SiteHeader } from "@/components/site-header";
 import { supabase } from "@/lib/supabase";
 import { getSession } from "@/lib/session";
 import { getPublicSettings } from "@/lib/settings-cache";
 import { SCRATCH_FIRST_MIN, SCRATCH_HISTORY_DAYS, SCRATCH_REPEAT_MIN, SCRATCH_SETTING, scratchConfig, scratchHistoryCutoff } from "@/lib/scratch-card";
 import { toast } from "sonner";
-import { Field, inputCls } from "./login";
 import { Gift, Lock, MessageCircle, PartyPopper, Sparkles, Wallet } from "lucide-react";
 
 export const Route = createFileRoute("/bonus")({
   head: () => ({
     meta: [
       { title: "Bonus — Daily WhatsApp Challenge" },
-      { name: "description", content: "Unlock scratch cards with wallet top-ups and win cashback or gifts." },
+      { name: "description", content: "Unlock scratch cards with wallet top-ups and win cashback or a sponsored task extension." },
       { property: "og:title", content: "Bonus — Daily WhatsApp Challenge" },
-      { property: "og:description", content: "Unlock scratch cards with wallet top-ups and win cashback or gifts." },
+      { property: "og:description", content: "Unlock scratch cards with wallet top-ups and win cashback or a sponsored task extension." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -47,7 +45,6 @@ function BonusPage() {
   const [enabled, setEnabled] = useState(false);
   const [whatsapp, setWhatsapp] = useState("");
   const [ready, setReady] = useState(false);
-  const [giftCard, setGiftCard] = useState<Card | null>(null);
 
   const load = useCallback(async () => {
     const s = getSession();
@@ -87,7 +84,7 @@ function BonusPage() {
         <div className="text-center">
           <div className="font-display text-xs font-semibold uppercase tracking-[0.22em] text-gold">Bonus rewards</div>
           <h1 className="mt-2 font-display text-3xl font-bold sm:text-4xl">Scratch &amp; <span className="text-gradient-emerald">win</span></h1>
-          <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">Top up your wallet to unlock a scratch card. Every card hides cashback or a gift.</p>
+          <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">Top up your wallet to unlock a scratch card. Every card hides cashback or a free +5 days sponsored task extension.</p>
         </div>
 
         <section className="glass mt-8 rounded-3xl p-6 sm:p-8">
@@ -97,7 +94,7 @@ function BonusPage() {
               <p className="mt-4 text-sm text-muted-foreground">Bonus scratch cards are limited time bonuses and not available right now. Please check back soon — your rewards history stays below.</p>
             </div>
           ) : active ? (
-            <ScratchCard key={active.id} card={active} username={me.username} more={waiting.length - 1} onDone={load} onGift={(c) => setGiftCard(c)} />
+            <ScratchCard key={active.id} card={active} username={me.username} more={waiting.length - 1} onDone={load} onGift={() => claimExtension(me, whatsapp)} />
           ) : (
             <LockedCard needed={needed} first={cards.length === 0} />
           )}
@@ -109,23 +106,23 @@ function BonusPage() {
             <div className="mt-1 font-display text-2xl font-bold text-primary">₹{cashback.toFixed(2)}</div>
           </div>
           <div className="glass rounded-2xl p-4 text-center">
-            <div className="text-[0.65rem] uppercase tracking-widest text-muted-foreground">Gifts earned · last {SCRATCH_HISTORY_DAYS} days</div>
+            <div className="text-[0.65rem] uppercase tracking-widest text-muted-foreground">Extensions won · last {SCRATCH_HISTORY_DAYS} days</div>
             <div className="mt-1 font-display text-2xl font-bold text-gold">{gifts}</div>
           </div>
         </section>
 
         <section className="glass mt-6 rounded-3xl p-6">
-          <h2 className="font-display text-lg font-bold">Gifts history</h2>
+          <h2 className="font-display text-lg font-bold">Rewards history</h2>
           <p className="text-xs text-muted-foreground">Your scratch card rewards from the last {SCRATCH_HISTORY_DAYS} days.</p>
           <div className="mt-4 space-y-2">
             {history.map((c) => (
               <div key={c.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl bg-background/40 p-3 text-sm">
                 <div className="min-w-0">
-                  <div className="truncate font-semibold">{c.reward_type === "gift" ? "Gift product won" : "Cashback won"}</div>
+                  <div className="truncate font-semibold">{c.reward_type === "gift" ? "+5 days sponsored task extension won" : "Cashback won"}</div>
                   <div className="text-xs text-muted-foreground">{new Date(c.scratched_at ?? "").toLocaleString()}</div>
                 </div>
                 {c.reward_type === "gift" ? (
-                  <button onClick={() => setGiftCard(c)} className="btn-ghost-emerald shrink-0 text-xs"><Gift className="h-3.5 w-3.5" /> Get gift</button>
+                  <button onClick={() => claimExtension(me, whatsapp)} className="btn-ghost-emerald shrink-0 text-xs"><MessageCircle className="h-3.5 w-3.5" /> Claim</button>
                 ) : (
                   <div className="shrink-0 font-display font-bold text-primary">+₹{Number(c.reward_amount ?? 0).toFixed(2)}</div>
                 )}
@@ -136,7 +133,6 @@ function BonusPage() {
         </section>
       </main>
 
-      {giftCard && <GiftForm me={me} card={giftCard} whatsapp={whatsapp} onClose={() => setGiftCard(null)} />}
     </div>
   );
 }
@@ -205,7 +201,7 @@ function paintFoil(canvas: HTMLCanvasElement) {
   ctx.fillText("Rub to reveal your reward", w / 2, h / 2 + w * 0.07);
 }
 
-function ScratchCard({ card, username, more, onDone, onGift }: { card: Card; username: string; more: number; onDone: () => void; onGift: (c: Card) => void }) {
+function ScratchCard({ card, username, more, onDone, onGift }: { card: Card; username: string; more: number; onDone: () => void; onGift: () => void }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sparkRef = useRef<HTMLDivElement | null>(null);
   const requested = useRef(false);
@@ -340,8 +336,8 @@ function ScratchCard({ card, username, more, onDone, onGift }: { card: Card; use
             ) : (
               <div className={revealed ? "scratch-pop" : ""}>
                 <div className="mx-auto grid h-16 w-16 place-items-center rounded-2xl bg-gold/15 text-gold"><Gift className="h-8 w-8" /></div>
-                <div className="mt-3 font-display text-xl font-extrabold text-gold">You won a gift!</div>
-                <div className="mt-1 text-xs text-muted-foreground">A real product, delivered to you</div>
+                <div className="mt-3 font-display text-xl font-extrabold text-gold">+5 days extension!</div>
+                <div className="mt-1 text-xs text-muted-foreground">Free extension for sponsored tasks</div>
               </div>
             )}
           </div>
@@ -378,9 +374,10 @@ function ScratchCard({ card, username, more, onDone, onGift }: { card: Card; use
       ) : (
         <div className="scratch-pop mt-6">
           <h2 className="font-display text-2xl font-bold"><PartyPopper className="mr-1 inline h-6 w-6 text-gold" /> Congratulations!</h2>
-          <p className="mt-1 text-sm text-muted-foreground">You won a gift product. Tell us where to deliver it.</p>
+          <p className="mt-1 text-sm text-muted-foreground">You got a free +5 days extension for sponsored tasks. Send a WhatsApp message to avail it.</p>
+          <p className="mx-auto mt-2 max-w-sm rounded-xl border border-gold/40 bg-gold/10 px-3 py-2 text-xs font-semibold text-gold">Please note: take a screenshot of this page and attach it with your WhatsApp message.</p>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
-            <button onClick={() => onGift({ ...card, scratched_at: new Date().toISOString(), reward_type: "gift" })} className="btn-premium"><Gift className="h-4 w-4" /> Enter delivery address</button>
+            <button onClick={onGift} className="btn-premium"><MessageCircle className="h-4 w-4" /> Send WhatsApp message</button>
             <button onClick={onDone} className="btn-ghost-emerald">Later</button>
           </div>
         </div>
@@ -389,44 +386,11 @@ function ScratchCard({ card, username, more, onDone, onGift }: { card: Card; use
   );
 }
 
-function GiftForm({ me, card, whatsapp, onClose }: { me: any; card: Card; whatsapp: string; onClose: () => void }) {
-  const [name, setName] = useState(String(me.name ?? ""));
-  const [address, setAddress] = useState("");
-  const [landmark, setLandmark] = useState("");
-  const [district, setDistrict] = useState(String(me.district ?? ""));
-  const [pincode, setPincode] = useState("");
-  const [phone, setPhone] = useState(String(me.phone ?? ""));
+function claimExtension(me: any, whatsapp: string) {
   const number = whatsapp.replace(/[^0-9]/g, "");
-
-  function send() {
-    if (!name.trim() || !address.trim() || !landmark.trim() || !district.trim() || !phone.trim()) { toast.error("Please fill in all the details"); return; }
-    if (!/^\d{6}$/.test(pincode.trim())) { toast.error("Enter a valid 6-digit pincode"); return; }
-    if (!number) { toast.error("Admin has not set the WhatsApp number yet. Please try again later."); return; }
-    const won = card.scratched_at ? new Date(card.scratched_at).toLocaleDateString() : new Date().toLocaleDateString();
-    const text = `Hello Admin, I have won a gift product from my Bonus scratch card! 🎁\n\nUser ID: ${me.username}\nName: ${name.trim()}\nWon on: ${won}\n\nDelivery address:\n${address.trim()}\nLandmark: ${landmark.trim()}\nDistrict: ${district.trim()}\nPincode: ${pincode.trim()}\nMobile: ${phone.trim()}\n\nPlease send my gift to this address.`;
-    window.open(`https://wa.me/${number}?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
-    toast.success("WhatsApp opened — tap Send to claim your gift");
-    onClose();
-  }
-
-  return createPortal(
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur" onClick={onClose}>
-      <div className="glass max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-3xl p-6" onClick={(e) => e.stopPropagation()}>
-        <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-gold/15 text-gold"><Gift className="h-6 w-6" /></div>
-        <h3 className="mt-3 text-center font-display text-xl font-bold">You won a product!</h3>
-        <p className="mt-1 text-center text-sm text-muted-foreground">Enter your full delivery address to get your gift.</p>
-        <Field label="Full name"><input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} /></Field>
-        <Field label="Full address (house name / number, street, place)"><textarea rows={3} className={inputCls} value={address} onChange={(e) => setAddress(e.target.value)} /></Field>
-        <Field label="Landmark"><input className={inputCls} value={landmark} onChange={(e) => setLandmark(e.target.value)} /></Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="District"><input className={inputCls} value={district} onChange={(e) => setDistrict(e.target.value)} /></Field>
-          <Field label="Pincode"><input className={inputCls} inputMode="numeric" maxLength={6} value={pincode} onChange={(e) => setPincode(e.target.value.replace(/[^0-9]/g, ""))} /></Field>
-        </div>
-        <Field label="Mobile number"><input className={inputCls} inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} /></Field>
-        <button onClick={send} className="btn-premium mt-5 flex w-full items-center justify-center gap-2"><MessageCircle className="h-4 w-4" /> Get gift</button>
-        <p className="mt-3 text-center text-xs text-muted-foreground">This opens WhatsApp with your details ready. Tap Send there to complete your claim.</p>
-      </div>
-    </div>,
-    document.body,
-  );
+  if (!number) { toast.error("Admin has not set the WhatsApp number yet. Please try again later."); return; }
+  const text = `I got +5 days extension in sponsored task.\n\nUser ID: ${me.username}\nName: ${String(me.name ?? "").trim()}\n\n(Screenshot of my Bonus page attached)`;
+  window.open(`https://wa.me/${number}?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
+  toast.success("WhatsApp opened — attach your screenshot and tap Send");
 }
+
