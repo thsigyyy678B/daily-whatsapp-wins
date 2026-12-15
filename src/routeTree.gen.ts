@@ -11,12 +11,15 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdminRouteImport } from './routes/admin'
+import { Route as BonusRouteImport } from './routes/bonus'
 import { Route as BusinessRouteImport } from './routes/business'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as NetworkRouteImport } from './routes/network'
 import { Route as ProfileRouteImport } from './routes/profile'
+import { Route as SaveMoneyRouteImport } from './routes/save-money'
 import { Route as SignupBusinessRouteImport } from './routes/signup-business'
+import { Route as SignupSaveMoneyRouteImport } from './routes/signup-save-money'
 import { Route as SignupUserRouteImport } from './routes/signup-user'
 import { Route as StatusRouteImport } from './routes/status'
 import { Route as WalletRouteImport } from './routes/wallet'
@@ -29,6 +32,11 @@ const IndexRoute = IndexRouteImport.update({
 const AdminRoute = AdminRouteImport.update({
   id: '/admin',
   path: '/admin',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BonusRoute = BonusRouteImport.update({
+  id: '/bonus',
+  path: '/bonus',
   getParentRoute: () => rootRouteImport,
 } as any)
 const BusinessRoute = BusinessRouteImport.update({
@@ -56,9 +64,19 @@ const ProfileRoute = ProfileRouteImport.update({
   path: '/profile',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SaveMoneyRoute = SaveMoneyRouteImport.update({
+  id: '/save-money',
+  path: '/save-money',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SignupBusinessRoute = SignupBusinessRouteImport.update({
   id: '/signup-business',
   path: '/signup-business',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignupSaveMoneyRoute = SignupSaveMoneyRouteImport.update({
+  id: '/signup-save-money',
+  path: '/signup-save-money',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SignupUserRoute = SignupUserRouteImport.update({
@@ -80,12 +98,15 @@ const WalletRoute = WalletRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/bonus': typeof BonusRoute
   '/business': typeof BusinessRoute
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
   '/network': typeof NetworkRoute
   '/profile': typeof ProfileRoute
+  '/save-money': typeof SaveMoneyRoute
   '/signup-business': typeof SignupBusinessRoute
+  '/signup-save-money': typeof SignupSaveMoneyRoute
   '/signup-user': typeof SignupUserRoute
   '/status': typeof StatusRoute
   '/wallet': typeof WalletRoute
@@ -93,12 +114,15 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/bonus': typeof BonusRoute
   '/business': typeof BusinessRoute
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
   '/network': typeof NetworkRoute
   '/profile': typeof ProfileRoute
+  '/save-money': typeof SaveMoneyRoute
   '/signup-business': typeof SignupBusinessRoute
+  '/signup-save-money': typeof SignupSaveMoneyRoute
   '/signup-user': typeof SignupUserRoute
   '/status': typeof StatusRoute
   '/wallet': typeof WalletRoute
@@ -107,12 +131,15 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/bonus': typeof BonusRoute
   '/business': typeof BusinessRoute
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
   '/network': typeof NetworkRoute
   '/profile': typeof ProfileRoute
+  '/save-money': typeof SaveMoneyRoute
   '/signup-business': typeof SignupBusinessRoute
+  '/signup-save-money': typeof SignupSaveMoneyRoute
   '/signup-user': typeof SignupUserRoute
   '/status': typeof StatusRoute
   '/wallet': typeof WalletRoute
@@ -122,12 +149,15 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/admin'
+    | '/bonus'
     | '/business'
     | '/dashboard'
     | '/login'
     | '/network'
     | '/profile'
+    | '/save-money'
     | '/signup-business'
+    | '/signup-save-money'
     | '/signup-user'
     | '/status'
     | '/wallet'
@@ -135,12 +165,15 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/admin'
+    | '/bonus'
     | '/business'
     | '/dashboard'
     | '/login'
     | '/network'
     | '/profile'
+    | '/save-money'
     | '/signup-business'
+    | '/signup-save-money'
     | '/signup-user'
     | '/status'
     | '/wallet'
@@ -148,12 +181,15 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/admin'
+    | '/bonus'
     | '/business'
     | '/dashboard'
     | '/login'
     | '/network'
     | '/profile'
+    | '/save-money'
     | '/signup-business'
+    | '/signup-save-money'
     | '/signup-user'
     | '/status'
     | '/wallet'
@@ -162,12 +198,15 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AdminRoute: typeof AdminRoute
+  BonusRoute: typeof BonusRoute
   BusinessRoute: typeof BusinessRoute
   DashboardRoute: typeof DashboardRoute
   LoginRoute: typeof LoginRoute
   NetworkRoute: typeof NetworkRoute
   ProfileRoute: typeof ProfileRoute
+  SaveMoneyRoute: typeof SaveMoneyRoute
   SignupBusinessRoute: typeof SignupBusinessRoute
+  SignupSaveMoneyRoute: typeof SignupSaveMoneyRoute
   SignupUserRoute: typeof SignupUserRoute
   StatusRoute: typeof StatusRoute
   WalletRoute: typeof WalletRoute
@@ -187,6 +226,13 @@ declare module '@tanstack/react-router' {
       path: '/admin'
       fullPath: '/admin'
       preLoaderRoute: typeof AdminRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/bonus': {
+      id: '/bonus'
+      path: '/bonus'
+      fullPath: '/bonus'
+      preLoaderRoute: typeof BonusRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/business': {
@@ -224,11 +270,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProfileRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/save-money': {
+      id: '/save-money'
+      path: '/save-money'
+      fullPath: '/save-money'
+      preLoaderRoute: typeof SaveMoneyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/signup-business': {
       id: '/signup-business'
       path: '/signup-business'
       fullPath: '/signup-business'
       preLoaderRoute: typeof SignupBusinessRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/signup-save-money': {
+      id: '/signup-save-money'
+      path: '/signup-save-money'
+      fullPath: '/signup-save-money'
+      preLoaderRoute: typeof SignupSaveMoneyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/signup-user': {
@@ -258,12 +318,15 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AdminRoute: AdminRoute,
+  BonusRoute: BonusRoute,
   BusinessRoute: BusinessRoute,
   DashboardRoute: DashboardRoute,
   LoginRoute: LoginRoute,
   NetworkRoute: NetworkRoute,
   ProfileRoute: ProfileRoute,
+  SaveMoneyRoute: SaveMoneyRoute,
   SignupBusinessRoute: SignupBusinessRoute,
+  SignupSaveMoneyRoute: SignupSaveMoneyRoute,
   SignupUserRoute: SignupUserRoute,
   StatusRoute: StatusRoute,
   WalletRoute: WalletRoute,
@@ -281,3 +344,4 @@ declare module '@tanstack/react-start' {
     config: Awaited<ReturnType<typeof startInstance.getOptions>>
   }
 }
+
