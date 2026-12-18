@@ -14,13 +14,15 @@ import { BACKUP_HOLD_MS, getWashoutCandidates, isCleanupDue } from "@/lib/washou
 import { TASK_HISTORY_DAYS, taskHistoryCutoff } from "@/lib/task-history";
 import { SCRATCH_FIRST_MIN, SCRATCH_HISTORY_DAYS, SCRATCH_REPEAT_MIN, SCRATCH_SETTING, scratchConfig, scratchHistoryCutoff, type ScratchConfig, type ScratchReward } from "@/lib/scratch-card";
 import { netTaskProfit } from "@/lib/admin-report";
+import { VIDEO_SECONDS_SETTING, VIDEO_URL_SETTING, splitVideoSeconds, videoSeconds, youtubeId } from "@/lib/onboarding-video";
+import { COIN_SETTING, coinConfig, coinCount, coinsPerRupee } from "@/lib/smart-coins";
 import { DriveMedia } from "@/components/drive-media";
 import { getSession } from "@/lib/session";
 import { isMissingFn, staffCreds } from "@/lib/secure";
 import { toast } from "sonner";
 import { Field, inputCls } from "./login";
 import { getCommissionSalePackageName, isCommissionSalePackage } from "@/lib/commission-sale";
-import { CalendarClock, Plus, RefreshCw, Trash2, Zap } from "lucide-react";
+import { CalendarClock, CalendarDays, Copy, MapPin, Phone, Plus, RefreshCw, Trash2, UserPlus, Zap } from "lucide-react";
 import {
   BUSINESS_COUNT_CHANGED_EVENT,
   calculateBusinessMonthlyDue,
@@ -225,7 +227,7 @@ function Admin() {
           <div className="flex flex-wrap items-center gap-2">
             <span
               className="rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary"
-              title="Registered earners vs maximum capacity"
+              title="All registered earners, including accounts in Backup, vs maximum capacity"
             >
               Earners: {userCount === null ? "…" : `${userCount}/${MAX_USERS}`}
             </span>
@@ -319,15 +321,30 @@ function SearchBox({ value, onChange, placeholder }: { value: string; onChange: 
   );
 }
 
-type AdminFilter = "all" | "most_success" | "most_fail" | "premium";
+type AdminFilter = "all" | "most_success" | "most_fail" | "premium" | "negative";
+
+// Admin-only mark. It is never shown on any earner page.
+function NegativeTag({ show }: { show: boolean }) {
+  if (!show) return null;
+  return <span className="inline-block rounded-full border border-destructive/60 bg-destructive/20 px-2 py-0.5 text-[10px] font-black uppercase text-destructive">-ve</span>;
+}
+
+// Reads the admin flags for these earners; before the Smart Coins SQL is run the -ve column is simply left out.
+async function readUserFlags(columns: string, names: string[]): Promise<any[]> {
+  const first = await supabase.from("app_users").select(`${columns},negative_mark`).in("username", names);
+  if (!first.error) return first.data ?? [];
+  const { data } = await supabase.from("app_users").select(columns).in("username", names);
+  return data ?? [];
+}
 
 function adminFlagText(u: any): string {
-  return `${u?.admin_tag === "most_success" ? "most success" : ""} ${u?.admin_tag === "most_fail" ? "most fail" : ""} ${isPremiumActive(u) ? "premium" : ""} ${u?.instanto_pro === true ? "instanto pro" : ""}`;
+  return `${u?.admin_tag === "most_success" ? "most success" : ""} ${u?.admin_tag === "most_fail" ? "most fail" : ""} ${isPremiumActive(u) ? "premium" : ""} ${u?.instanto_pro === true ? "instanto pro" : ""} ${u?.negative_mark === true ? "-ve negative" : ""}`;
 }
 
 function matchesAdminFilter(u: any, filter: AdminFilter): boolean {
   if (filter === "all") return true;
   if (filter === "premium") return isPremiumActive(u);
+  if (filter === "negative") return u?.negative_mark === true;
   return u?.admin_tag === filter;
 }
 
@@ -337,6 +354,7 @@ function AdminFilterChips({ value, onChange }: { value: AdminFilter; onChange: (
     { value: "most_success", label: "★ Most success" },
     { value: "most_fail", label: "⚠ Most fail" },
     { value: "premium", label: "★ Premium" },
+    { value: "negative", label: "-ve" },
   ];
   return (
     <div className="flex flex-wrap gap-2">
@@ -463,6 +481,7 @@ function BackupTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
 function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
   const [rows, setRows] = useState<any[]>([]);
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
+  const [backupCount, setBackupCount] = useState(0);
   const [deleting, setDeleting] = useState(false);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<AdminFilter>("all");
@@ -472,6 +491,22 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
   const [savingPremium, setSavingPremium] = useState(false);
   const [instantoBusy, setInstantoBusy] = useState("");
   const [scratches, setScratches] = useState<Record<string, number>>({});
+  const [names, setNames] = useState<Record<string, string>>({});
+  const [adminGen, setAdminGen] = useState<number | null>(null);
+
+  // Current admin referral generation: earners who joined with an older (reset) admin code are not labelled.
+  useEffect(() => {
+    supabase.rpc("dwc_get_admin_referral" as any, staffCreds() as any).then(({ data, error }) => {
+      const gen = Number((data as any)?.gen);
+      if (!error && Number.isFinite(gen)) setAdminGen(gen);
+    });
+  }, []);
+
+  const referredBy = (u: any): string => {
+    if (u.referred_by) return names[u.referred_by] ? `${names[u.referred_by]} (@${u.referred_by})` : `@${u.referred_by}`;
+    if (adminGen !== null && u.admin_ref_gen != null && Number(u.admin_ref_gen) === adminGen) return "Admin";
+    return "";
+  };
 
   const loadScratches = useCallback(async () => {
     const counts: Record<string, number> = {};
@@ -496,7 +531,14 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
       .lt("premium_expires_at", new Date().toISOString());
     const { data, error } = await supabase.from("app_users").select("*").order("created_at", { ascending: false });
     if (error) toast.error(error.message);
-    else setRows((data ?? []).filter((r: any) => !r.washed_out_at));
+    else {
+      const map: Record<string, string> = {};
+      for (const r of (data ?? []) as any[]) map[r.username] = String(r.name ?? "");
+      setNames(map);
+      const activeRows = (data ?? []).filter((r: any) => !r.washed_out_at);
+      setBackupCount((data ?? []).length - activeRows.length);
+      setRows(activeRows);
+    }
   }, []);
   useEffect(() => { load(); }, [load]);
 
@@ -548,6 +590,14 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
     load();
   }
 
+  async function toggleNegative(u: any) {
+    const on = u.negative_mark !== true;
+    const { error } = await supabase.rpc("dwc_set_negative" as any, { ...staffCreds(), p_target: u.username, p_on: on } as any);
+    if (error) { toast.error(isMissingFn(error) ? "Run the Smart Coins SQL update first." : error.message); return; }
+    toast.success(on ? `@${u.username} marked -ve` : `-ve mark removed for @${u.username}`);
+    load();
+  }
+
   async function del(u: any) {
     if (deleting) return;
     setDeleting(true);
@@ -569,12 +619,12 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
   const visibleRows = rows.filter((u) =>
     matchesAdminFilter(u, filter)
     && (instantoFilter === "all" || (instantoFilter === "instanto") === (u.instanto_pro === true))
-    && matchesSearch(q, [u.username, u.name, u.phone, adminFlagText(u)], [u.created_at]),
+    && matchesSearch(q, [u.username, u.name, u.phone, u.district, adminFlagText(u), referredBy(u) ? `referred by ${referredBy(u)}` : ""], [u.created_at]),
   );
 
   return (
     <div className="space-y-4">
-      <SearchBox value={q} onChange={setQ} placeholder="Search username, name, instanto, tag, premium or date" />
+      <SearchBox value={q} onChange={setQ} placeholder="Search username, name, phone, district, referrer, tag or date" />
       <AdminFilterChips value={filter} onChange={setFilter} />
       <div className="flex flex-wrap items-center gap-2" aria-label="Filter users by Instanto Pro">
         <span className="mr-1 text-xs font-semibold text-muted-foreground">Instanto:</span>
@@ -582,73 +632,111 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
           <button key={value} type="button" onClick={() => setInstantoFilter(value)} className={`rounded-full border px-3 py-1 text-xs font-semibold ${instantoFilter === value ? "border-primary bg-primary/15 text-primary" : "border-border bg-secondary/40 text-muted-foreground"}`}>{label}</button>
         ))}
       </div>
-      <div className="text-sm text-muted-foreground">{visibleRows.length} of {rows.length} registered earners</div>
-      <div className="overflow-x-auto rounded-2xl border border-border">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-secondary/40 text-xs uppercase text-muted-foreground">
-            <tr>
-              <th className="p-3">Username</th>
-              <th className="p-3">Name</th>
-              <th className="p-3">WhatsApp</th>
-              <th className="p-3">Joined</th>
-              <th className="p-3">Wallet</th>
-              <th className="p-3">Tasks</th>
-              <th className="p-3">Premium user option</th>
-              <th className="p-3">Instanto Pro</th>
-              <th className="p-3">Admin tag</th>
-              <th className="p-3">Task access</th>
-              <th className="p-3">Action</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {visibleRows.map((u) => (
-              <tr key={u.username} className="hover:bg-secondary/20">
-                <td className="p-3 font-mono font-bold text-primary">@{u.username}</td>
-                <td className="p-3">
-                  <div>{u.name}</div>
-                  <div className="mt-0.5 text-xs text-muted-foreground">
-                    {u.district ? `District: ${u.district}` : "District: not added"}
+      <div className="text-sm text-muted-foreground">
+        {visibleRows.length} of {rows.length} earners outside Backup · {backupCount} in Backup · {rows.length + backupCount} registered in total
+      </div>
+      <div className="grid gap-4 xl:grid-cols-2">
+        {visibleRows.map((u) => {
+          const premium = isPremiumActive(u);
+          const ref = referredBy(u);
+          return (
+            <article key={u.username} className={`glass rounded-2xl p-4 sm:p-5 ${u.is_paused ? "opacity-90" : ""}`}>
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-primary/15 font-display text-lg font-bold text-primary">
+                    {String(u.name ?? "?").trim().charAt(0).toUpperCase() || "?"}
                   </div>
-                  <SaveMoneyTag show={u.save_money === true} />
-                  <div className="mt-1 text-[11px] text-muted-foreground">
-                    Scratches (last {SCRATCH_HISTORY_DAYS} days): <b className={scratches[u.username] ? "text-primary" : "text-foreground"}>{scratches[u.username] ?? 0}</b>
+                  <div className="min-w-0">
+                    <div className="truncate font-display text-base font-bold">{u.name}</div>
+                    <div className="font-mono text-sm font-bold text-primary">@{u.username}</div>
                   </div>
-                </td>
-                <td className="p-3">{u.phone}</td>
-                <td className="p-3 text-xs text-muted-foreground">{new Date(u.created_at).toLocaleString()}</td>
-                <td className="p-3 font-semibold">₹{u.wallet}</td>
-                <td className="p-3">{u.tasks_done}</td>
-                <td className="p-3">
-                  <button
-                    onClick={() => u.is_premium ? removePremium(u) : setPremiumTarget(u)}
-                    className={`rounded-full border px-3 py-1 text-xs font-semibold ${isPremiumActive(u) ? "border-primary bg-primary/15 text-primary" : "border-border text-muted-foreground"}`}
-                  >
-                    {isPremiumActive(u) ? "Premium: ON" : "Premium: OFF"}
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <AddMoneyModal user={u} onDone={load} />
+                  <button onClick={() => setDeleteTarget(u)} className="rounded-lg p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive" title="Delete user" aria-label={`Delete user ${u.username}`}>
+                    <Trash2 className="h-4 w-4" />
                   </button>
-                  {isPremiumActive(u) && (
-                    <div className="mt-1 text-[11px] text-muted-foreground">
-                      {u.premium_expires_at ? `Until ${new Date(u.premium_expires_at).toLocaleDateString()}` : "Lifetime"}
-                    </div>
-                  )}
-                </td>
-                <td className="p-3">
-                  {getSession()?.role === "admin" ? <button
-                    disabled={instantoBusy === u.username}
-                    onClick={() => toggleInstanto(u)}
-                    className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold disabled:opacity-60 ${u.instanto_pro === true ? "border-primary bg-primary/15 text-primary" : "border-border text-muted-foreground"}`}
-                  >
-                    <Zap className="h-3 w-3" />{instantoBusy === u.username ? "Saving…" : u.instanto_pro === true ? "Instanto: ON" : "Instanto: OFF"}
-                  </button> : <span className="text-xs text-muted-foreground">{u.instanto_pro === true ? "Enabled" : "Not enabled"}</span>}
-                  <div className="mt-1 text-[11px] text-muted-foreground">Instant verification and wallet credit</div>
-                </td>
-                <td className="p-3">
-                  <select value={u.admin_tag ?? ""} onChange={(e) => setTag(u, e.target.value)} className="rounded-lg border border-border bg-secondary/40 px-2 py-1 text-xs">
-                    <option value="">No tag</option>
-                    <option value="most_fail">Most time fail</option>
-                    <option value="most_success">Most time success</option>
-                  </select>
-                </td>
-                <td className="p-3">
+                </div>
+              </div>
+
+              {(premium || u.instanto_pro === true || u.is_paused || u.admin_tag || u.save_money === true || u.negative_mark === true) && (
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                  <NegativeTag show={u.negative_mark === true} />
+                  {premium && <span className="rounded-full border border-gold/40 bg-gold/10 px-2 py-0.5 text-[10px] font-bold uppercase text-gold">★ Premium</span>}
+                  {u.instanto_pro === true && <span className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[10px] font-bold uppercase text-primary"><Zap className="h-3 w-3" /> Instanto Pro</span>}
+                  {u.admin_tag === "most_success" && <span className="rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[10px] font-bold uppercase text-primary">★ Most success</span>}
+                  {u.admin_tag === "most_fail" && <span className="rounded-full border border-destructive/40 bg-destructive/10 px-2 py-0.5 text-[10px] font-bold uppercase text-destructive">⚠ Most fail</span>}
+                  {u.is_paused && <span className="rounded-full border border-amber-400/40 bg-amber-400/10 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-300">Paused</span>}
+                  <SaveMoneyTag show={u.save_money === true} />
+                </div>
+              )}
+
+              <div className="mt-3 grid gap-x-4 gap-y-1.5 text-xs text-muted-foreground sm:grid-cols-2">
+                <div className="flex min-w-0 items-center gap-1.5"><Phone className="h-3.5 w-3.5 shrink-0" /> <span className="truncate text-foreground">{u.phone}</span></div>
+                <div className="flex min-w-0 items-center gap-1.5"><MapPin className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">{u.district ? `District: ${u.district}` : "District: not added"}</span></div>
+                <div className="flex min-w-0 items-center gap-1.5"><CalendarDays className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">Joined {new Date(u.created_at).toLocaleString()}</span></div>
+                <div className="flex min-w-0 items-center gap-1.5"><UserPlus className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">Referred by: <b className={ref ? "text-foreground" : ""}>{ref || "—"}</b></span></div>
+              </div>
+
+              <div className="mt-4 grid grid-cols-3 gap-2">
+                <div className="rounded-xl border border-primary/25 bg-primary/10 p-3">
+                  <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Wallet</div>
+                  <div className="mt-0.5 truncate font-display text-lg font-bold text-primary">₹{u.wallet}</div>
+                </div>
+                <div className="rounded-xl border border-border bg-background/40 p-3">
+                  <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Tasks done</div>
+                  <div className="mt-0.5 font-display text-lg font-bold">{u.tasks_done}</div>
+                </div>
+                <div className="rounded-xl border border-border bg-background/40 p-3">
+                  <div className="truncate text-[10px] uppercase tracking-wider text-muted-foreground">Scratches ({SCRATCH_HISTORY_DAYS}d)</div>
+                  <div className={`mt-0.5 font-display text-lg font-bold ${scratches[u.username] ? "text-primary" : ""}`}>{scratches[u.username] ?? 0}</div>
+                </div>
+              </div>
+
+              <div className="mt-4 grid gap-4 border-t border-border pt-4 sm:grid-cols-2">
+                <div className="space-y-3">
+                  <div>
+                    <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Premium (washout protection)</div>
+                    <button
+                      onClick={() => u.is_premium ? removePremium(u) : setPremiumTarget(u)}
+                      className={`rounded-full border px-3 py-1 text-xs font-semibold ${premium ? "border-primary bg-primary/15 text-primary" : "border-border text-muted-foreground"}`}
+                    >
+                      {premium ? "Premium: ON" : "Premium: OFF"}
+                    </button>
+                    {premium && (
+                      <div className="mt-1 text-[11px] text-muted-foreground">
+                        {u.premium_expires_at ? `Until ${new Date(u.premium_expires_at).toLocaleDateString()}` : "Lifetime"}
+                      </div>
+                    )}
+                  </div>
+                  <div>
+                    <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Instanto Pro (instant result)</div>
+                    {getSession()?.role === "admin" ? <button
+                      disabled={instantoBusy === u.username}
+                      onClick={() => toggleInstanto(u)}
+                      className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold disabled:opacity-60 ${u.instanto_pro === true ? "border-primary bg-primary/15 text-primary" : "border-border text-muted-foreground"}`}
+                    >
+                      <Zap className="h-3 w-3" />{instantoBusy === u.username ? "Saving…" : u.instanto_pro === true ? "Instanto: ON" : "Instanto: OFF"}
+                    </button> : <span className="text-xs text-muted-foreground">{u.instanto_pro === true ? "Enabled" : "Not enabled"}</span>}
+                  </div>
+                  <div>
+                    <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Admin tag</div>
+                    <select aria-label={`Admin tag for ${u.username}`} value={u.admin_tag ?? ""} onChange={(e) => setTag(u, e.target.value)} className="rounded-lg border border-border bg-secondary/40 px-2 py-1 text-xs">
+                      <option value="">No tag</option>
+                      <option value="most_fail">Most time fail</option>
+                      <option value="most_success">Most time success</option>
+                    </select>
+                  </div>
+                  <div>
+                    <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">-ve mark (only admin sees it)</div>
+                    <button onClick={() => toggleNegative(u)} className={`rounded-full border px-3 py-1 text-xs font-semibold ${u.negative_mark === true ? "border-destructive/60 bg-destructive/20 text-destructive" : "border-border text-muted-foreground"}`}>
+                      {u.negative_mark === true ? "-ve: ON" : "-ve: OFF"}
+                    </button>
+                    {u.coins != null && <div className="mt-2 text-[11px] text-muted-foreground">Smart Coins: <b className="text-gold">{coinCount(u.coins)}</b></div>}
+                  </div>
+                </div>
+                <div>
+                  <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Task access</div>
                   <div className="flex flex-col items-start gap-2">
                     <SponsoredControls user={u} allowExpiry={getSession()?.role === "admin"} onDone={load} />
                     {getSession()?.role === "admin" && <SaveMoneyToggle user={u} onDone={load} />}
@@ -656,23 +744,12 @@ function UsersTab({ onUsersChanged }: { onUsersChanged?: () => void }) {
                       {u.is_paused ? "Resume user" : "Pause user"}
                     </button>
                   </div>
-                </td>
-                <td className="p-3">
-                  <div className="flex items-center gap-2">
-                    <AddMoneyModal user={u} onDone={load} />
-                    <button
-                      onClick={() => setDeleteTarget(u)}
-                      className="rounded-lg p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                      title="Delete user"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                </div>
+              </div>
+            </article>
+          );
+        })}
+        {visibleRows.length === 0 && <div className="rounded-2xl border border-border p-8 text-center text-sm text-muted-foreground xl:col-span-2">No earners match this search.</div>}
       </div>
 
       {premiumTarget && (
@@ -792,6 +869,8 @@ function TasksTab() {
     commission_sale: false,
     commission_phone: "",
     commission_percent: "",
+    coin_reward: "",
+    hide_from_negative: false,
   });
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -819,13 +898,15 @@ function TasksTab() {
       unlock_amount: type === "paid" ? Number(f.unlock_amount) : 0,
       max_takers: Math.max(0, Number(f.max_takers) || 0),
       caption_required: Boolean(f.caption_required),
+      ...(coinCount(f.coin_reward) > 0 ? { coin_reward: coinCount(f.coin_reward) } : {}),
+      ...(f.hide_from_negative ? { hide_from_negative: true } : {}),
       commission_sale: Boolean(f.commission_sale),
       commission_phone: f.commission_sale ? f.commission_phone.trim() : null,
       commission_percent: f.commission_sale ? Number(f.commission_percent) || 0 : null,
       ...(f.district ? { district: f.district } : {}),
       ...(f.ends_on ? { ends_at: new Date(`${f.ends_on}T23:59:59`).toISOString() } : {}),
     });
-    if (error) toast.error(error.message);
+    if (error) toast.error(/coin_reward|hide_from_negative/.test(error.message) ? "Run the Smart Coins SQL update first." : error.message);
     else {
       toast.success("Added");
       setF({
@@ -841,6 +922,8 @@ function TasksTab() {
         commission_sale: false,
         commission_phone: "",
         commission_percent: "",
+        coin_reward: "",
+        hide_from_negative: false,
       });
       load();
     }
@@ -926,6 +1009,16 @@ function TasksTab() {
     await load();
   }
 
+  async function toggleNegativeHide(task: any) {
+    if (captionBusy) return;
+    setCaptionBusy(String(task.id));
+    const { error } = await supabase.from("tasks").update({ hide_from_negative: task.hide_from_negative !== true }).eq("id", task.id);
+    setCaptionBusy("");
+    if (error) { toast.error(/hide_from_negative/.test(error.message) ? "Run the Smart Coins SQL update first." : error.message); return; }
+    toast.success(task.hide_from_negative === true ? "Task is shown to -ve users again" : "Task hidden from -ve users");
+    await load();
+  }
+
   return (
     <div className="space-y-6">
       <div className="glass rounded-3xl p-6">
@@ -951,6 +1044,20 @@ function TasksTab() {
             <span>Caption task</span>
           </label>
           <p className="mt-2 text-xs text-muted-foreground">Earners will be told that the caption is required and available from your WhatsApp group.</p>
+        </div>
+
+        <div className="mt-4 rounded-2xl border border-gold/30 bg-gold/5 p-4">
+          <div className="text-sm font-medium">Smart Coins reward (optional)</div>
+          <div className="mt-2 max-w-xs"><Field label="Coins given when the task is approved (0 = none)"><input type="number" min={0} step={1} className={inputCls} value={f.coin_reward} onChange={(e) => setF({ ...f, coin_reward: e.target.value })} placeholder="e.g. 5" /></Field></div>
+          <p className="mt-2 text-xs text-muted-foreground">Earners see the payout together with the coins, for example ₹45 + 5 coins.</p>
+        </div>
+
+        <div className="mt-4 rounded-2xl border border-border/50 bg-background/30 p-4">
+          <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+            <input type="checkbox" className="h-4 w-4 rounded accent-primary" checked={f.hide_from_negative} onChange={(e) => setF({ ...f, hide_from_negative: e.target.checked })} />
+            <span>Don't show to -ve users</span>
+          </label>
+          <p className="mt-2 text-xs text-muted-foreground">Earners you marked -ve in Users will not see this task.</p>
         </div>
 
         <div className="mt-4 rounded-2xl border border-border/50 bg-background/30 p-4">
@@ -1009,6 +1116,11 @@ function TasksTab() {
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 {t.caption_required === true && <span className="rounded-full border border-primary/40 bg-primary/10 px-2.5 py-1 text-[11px] font-semibold text-primary">Caption task</span>}
                 <button type="button" disabled={captionBusy === String(t.id)} onClick={() => toggleCaption(t)} className="rounded-full border border-border px-2.5 py-1 text-[11px] font-semibold text-muted-foreground disabled:opacity-60">{captionBusy === String(t.id) ? "Saving…" : t.caption_required === true ? "Turn off caption task" : "Enable caption task"}</button>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                {coinCount(t.coin_reward) > 0 && <span className="rounded-full border border-gold/40 bg-gold/10 px-2.5 py-1 text-[11px] font-semibold text-gold">+ {coinCount(t.coin_reward)} Smart Coins</span>}
+                {t.hide_from_negative === true && <span className="rounded-full border border-destructive/40 bg-destructive/10 px-2.5 py-1 text-[11px] font-semibold text-destructive">Hidden from -ve users</span>}
+                <button type="button" disabled={captionBusy === String(t.id)} onClick={() => toggleNegativeHide(t)} className="rounded-full border border-border px-2.5 py-1 text-[11px] font-semibold text-muted-foreground disabled:opacity-60">{t.hide_from_negative === true ? "Show to -ve users" : "Don't show to -ve users"}</button>
               </div>
               {t.district && <div className="mt-1 text-xs font-semibold text-amber-200">📍 {t.district} · Save Money district task</div>}
               {t.ends_at && <div className={`mt-1 text-xs font-semibold ${new Date(t.ends_at).getTime() <= Date.now() ? "text-rose-400" : "text-primary"}`}>{new Date(t.ends_at).getTime() <= Date.now() ? "Ended" : "Ends"} {new Date(t.ends_at).toLocaleDateString()}</div>}
@@ -1207,6 +1319,7 @@ function SubmissionsTab() {
   const [approveTarget, setApproveTarget] = useState<any | null>(null);
   const [shotCheckOff, setShotCheckOff] = useState(false);
   const [taskTypeFilter, setTaskTypeFilter] = useState<"all" | "free" | "paid">("all");
+  const [heldFilter, setHeldFilter] = useState<"all" | "approved" | "rejected">("all");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [dismissing, setDismissing] = useState(false);
   useEffect(() => {
@@ -1234,9 +1347,9 @@ function SubmissionsTab() {
     setSelected(new Set());
     const names = Array.from(new Set((data ?? []).map((a: any) => a.user_username)));
     if (names.length) {
-      const { data: us } = await supabase.from("app_users").select("username,name,admin_tag,is_premium,premium_expires_at,instanto_pro").in("username", names);
+      const us = await readUserFlags("username,name,admin_tag,is_premium,premium_expires_at,instanto_pro", names);
       const flags: Record<string, any> = {};
-      (us ?? []).forEach((u: any) => { flags[u.username] = u; });
+      us.forEach((u: any) => { flags[u.username] = u; });
       setUserFlags(flags);
     } else {
       setUserFlags({});
@@ -1301,7 +1414,9 @@ function SubmissionsTab() {
     .filter((a) => matchesSearch(q, [a.user_username, a.task?.name, a.whatsapp_number, adminFlagText(userFlags[a.user_username])], [a.submitted_at, a.assigned_at]))
     .sort((a, b) => Number(userFlags[b.user_username]?.admin_tag === "most_success") - Number(userFlags[a.user_username]?.admin_tag === "most_success"));
 
-  const resultRows = visibleRows.filter((a) => automaticSubmissionState(a) === resultFilter);
+  const heldRows = visibleRows.filter((a) => automaticSubmissionState(a) === "held");
+  const resultRows = visibleRows.filter((a) => automaticSubmissionState(a) === resultFilter
+    && (resultFilter !== "held" || heldFilter === "all" || a.verification_status === heldFilter));
   const groupedRows = resultRows;
   const selectedRows = groupedRows.filter((a) => selected.has(String(a.id)));
   const allSelected = groupedRows.length > 0 && selectedRows.length === groupedRows.length;
@@ -1361,6 +1476,16 @@ function SubmissionsTab() {
           ["rejected", "Auto-rejected"],
         ] as const).map(([value, label]) => <button key={value} type="button" onClick={() => setResultFilter(value)} className={`rounded-full border px-4 py-1.5 text-sm font-semibold ${resultFilter === value ? "border-primary bg-primary text-primary-foreground" : "border-border bg-secondary/40 text-muted-foreground"}`}>{label} · {visibleRows.filter((a) => automaticSubmissionState(a) === value).length}</button>)}
       </div>
+      {resultFilter === "held" && (
+        <div className="flex flex-wrap items-center gap-2" aria-label="Filter delayed results by scheduled verdict">
+          <span className="mr-1 text-xs font-semibold text-muted-foreground">Scheduled result:</span>
+          {([["all", "All"], ["approved", "Approved"], ["rejected", "Rejected"]] as const).map(([value, label]) => (
+            <button key={value} type="button" onClick={() => setHeldFilter(value)} className={`rounded-full border px-4 py-1.5 text-xs font-semibold ${heldFilter === value ? (value === "rejected" ? "border-destructive bg-destructive/15 text-destructive" : "border-primary bg-primary/15 text-primary") : "border-border bg-secondary/40 text-muted-foreground"}`}>
+              {label} · {value === "all" ? heldRows.length : heldRows.filter((a) => a.verification_status === value).length}
+            </button>
+          ))}
+        </div>
+      )}
       <section className="space-y-3 rounded-3xl border border-border p-4">
         <h2 className="font-display text-xl font-bold">Submissions</h2>
       <div className="grid gap-4 md:grid-cols-2">
@@ -1399,6 +1524,7 @@ function SubmissionsTab() {
                       <div className="break-words font-semibold">{a.task?.name ?? "Task submission"}</div>
                       <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
                         <span className="font-semibold">{submitter?.name ?? "—"}</span>
+                        <NegativeTag show={submitter?.negative_mark === true} />
                         <span className="font-mono text-primary">@{a.user_username} · {a.whatsapp_number}</span>
                         <button type="button" onClick={() => { navigator.clipboard.writeText(`${submitter?.name ?? ""} ${a.whatsapp_number ?? ""}`.trim()).then(() => toast.success("Name and number copied"), () => toast.error("Couldn't copy")); }} className="rounded-full border border-primary/40 px-2 py-0.5 text-[10px] font-semibold text-primary">Copy</button>
                       </div>
@@ -1847,9 +1973,9 @@ function WithdrawalsTab() {
     setRows(data ?? []);
     const names = Array.from(new Set((data ?? []).map((w: any) => w.user_username)));
     if (names.length) {
-      const { data: users } = await supabase.from("app_users").select("username,name,phone,admin_tag,is_premium,premium_expires_at").in("username", names);
+      const users = await readUserFlags("username,name,phone,admin_tag,is_premium,premium_expires_at", names);
       const flags: Record<string, any> = {};
-      (users ?? []).forEach((u: any) => { flags[u.username] = u; });
+      users.forEach((u: any) => { flags[u.username] = u; });
       setUserFlags(flags);
     } else {
       setUserFlags({});
@@ -1898,14 +2024,16 @@ function WithdrawalsTab() {
     .sort((a, b) => {
       const status = Number(a.status !== "pending") - Number(b.status !== "pending");
       if (status) return status;
-      return Number(userFlags[b.user_username]?.admin_tag === "most_success") - Number(userFlags[a.user_username]?.admin_tag === "most_success");
+      // Pending payments are paid in the order they were requested: earliest request first.
+      if (a.status === "pending") return Date.parse(a.created_at) - Date.parse(b.created_at);
+      return Date.parse(b.created_at) - Date.parse(a.created_at);
     });
 
   return (
     <div className="space-y-4">
       <SearchBox value={q} onChange={setQ} placeholder="Search username or date (e.g. 05/12/2026)" />
       <SaveMoneyCommissions />
-      <div className="text-sm text-muted-foreground">{rows.length} requests · Pending shown first, most success first within each group</div>
+      <div className="text-sm text-muted-foreground"><b className="text-primary">{rows.filter((w) => w.status === "pending").length} pending</b> · {rows.length} requests in total · Pending shown first, earliest request on top</div>
       <div className="grid gap-3 md:grid-cols-2">
         {visibleRows.map((w) => (
           <div key={w.id} className="glass rounded-2xl p-4">
@@ -1913,16 +2041,16 @@ function WithdrawalsTab() {
               <div>
                 <div className="font-display text-xl font-bold">₹{w.amount}</div>
                 <div className="text-sm font-semibold">{userFlags[w.user_username]?.name ?? "—"}</div>
-                <div className="text-xs font-mono text-primary">@{w.user_username}</div>
+                <div className="flex items-center gap-2 text-xs font-mono text-primary">@{w.user_username} <NegativeTag show={userFlags[w.user_username]?.negative_mark === true} /></div>
                 <div className="text-xs text-muted-foreground">📞 {String(userFlags[w.user_username]?.phone ?? "").trim() || "Not added"}</div>
-                {userFlags[w.user_username]?.admin_tag === "most_success" && <div className="mt-1 text-[11px] font-semibold text-primary">★ Most success · Priority</div>}
+                {userFlags[w.user_username]?.admin_tag === "most_success" && <div className="mt-1 text-[11px] font-semibold text-primary">★ Most success</div>}
                 <SaveMoneyTag show={smcMembers.has(w.user_username)} />
               </div>
               <span className={`text-xs uppercase font-semibold ${w.status === "done" || w.status === "refunded" ? "text-primary" : "text-amber-400"}`}>{w.status}</span>
             </div>
             <div className="mt-2 text-xs text-muted-foreground">Method: <b className="text-foreground">{w.method.toUpperCase()}</b></div>
             <div className="text-xs text-muted-foreground">Details: <b className="text-foreground">{typeof w.details === "string" ? w.details : JSON.stringify(w.details)}</b></div>
-            <div className="mt-1 text-[11px] text-muted-foreground">{new Date(w.created_at).toLocaleString()}</div>
+            <div className="mt-1 text-[11px] text-muted-foreground">{w.status === "pending" ? "Requested " : ""}{new Date(w.created_at).toLocaleString()}</div>
             {w.status === "pending" && w.method === "upi" && typeof w.details === "string" && w.details.trim() && Number(w.amount) > 0 && (
               <div className="mt-3 rounded-xl bg-background/60 p-3 text-center">
                 <img src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(`upi://pay?pa=${w.details.trim()}&pn=${w.user_username}&am=${Number(w.amount)}&cu=INR`)}`} alt="UPI payment QR" className="mx-auto h-40 w-40 rounded-lg bg-white p-2" loading="lazy" />
@@ -2142,7 +2270,11 @@ function SettingsTab() {
         </div>
       </Section>
 
+      <SignupAccessSettings url={s[VIDEO_URL_SETTING]} seconds={s[VIDEO_SECONDS_SETTING]} onSaved={load} />
+
       <ScratchCardSettings value={s[SCRATCH_SETTING]} onSaved={load} />
+
+      <SmartCoinSettings value={s[COIN_SETTING]} onSaved={load} />
 
       <Section title="Payment details">
         <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
@@ -2247,6 +2379,102 @@ function SettingsTab() {
   );
 }
 
+function SignupAccessSettings({ url, seconds, onSaved }: { url: unknown; seconds: unknown; onSaved: () => void }) {
+  const [link, setLink] = useState("");
+  const [mins, setMins] = useState("");
+  const [secs, setSecs] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [code, setCode] = useState("");
+  const [codeNote, setCodeNote] = useState("Loading…");
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
+
+  useEffect(() => {
+    setLink(String(url ?? ""));
+    const t = splitVideoSeconds(seconds);
+    setMins(t.minutes ? String(t.minutes) : "");
+    setSecs(t.seconds ? String(t.seconds) : "");
+  }, [url, seconds]);
+
+  useEffect(() => {
+    supabase.rpc("dwc_get_admin_referral" as any, staffCreds() as any).then(({ data, error }) => {
+      if (error) { setCodeNote(isMissingFn(error) ? "Run the referral and video SQL update first." : error.message); return; }
+      setCode(String((data as any)?.code ?? ""));
+      setCodeNote("");
+    });
+  }, []);
+
+  async function saveVideo() {
+    if (saving) return;
+    const clean = link.trim();
+    const total = videoSeconds(mins, secs);
+    if (clean && !youtubeId(clean)) { toast.error("Enter a valid YouTube link"); return; }
+    if (Number(secs) > 59) { toast.error("Seconds must be between 0 and 59"); return; }
+    if (clean && total <= 0) { toast.error("Enter the video time in minutes and seconds"); return; }
+    setSaving(true);
+    const { error } = await supabase.from("settings").upsert([
+      { key: VIDEO_URL_SETTING, value: clean },
+      { key: VIDEO_SECONDS_SETTING, value: clean ? total : 0 },
+    ], { onConflict: "key" });
+    setSaving(false);
+    if (error) { toast.error(error.message); return; }
+    toast.success(clean ? "Signup video saved" : "Signup video removed");
+    onSaved();
+  }
+
+  async function resetCode() {
+    if (resetting) return;
+    setResetting(true);
+    const { data, error } = await supabase.rpc("dwc_reset_admin_referral" as any, staffCreds() as any);
+    setResetting(false);
+    if (error) { toast.error(isMissingFn(error) ? "Run the referral and video SQL update first." : error.message); return; }
+    setCode(String((data as any)?.code ?? ""));
+    setCodeNote("");
+    setConfirmReset(false);
+    toast.success("New admin referral code created");
+  }
+
+  return (
+    <Section title="Signup access: referral code and video">
+      <div className="rounded-2xl border border-border bg-background/40 p-4">
+        <div className="text-sm font-semibold">Admin referral code</div>
+        <p className="mt-1 text-xs text-muted-foreground">Signup is by referral only. New users can join with any earner's code (that earner gets the referral reward) or with this admin code (no reward is paid to anyone).</p>
+        {code ? (
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <div className="rounded-xl border border-primary/30 bg-primary/10 px-4 py-2 font-mono text-2xl font-bold tracking-[0.25em] text-primary">{code}</div>
+            <button className="btn-soft" onClick={() => { navigator.clipboard.writeText(code); toast.success("Copied"); }}><Copy className="h-4 w-4" /> Copy</button>
+            <button className="rounded-full border border-destructive/40 px-4 py-2 text-xs font-semibold text-destructive hover:bg-destructive/10" onClick={() => setConfirmReset(true)}>Reset code</button>
+          </div>
+        ) : (
+          <p className="mt-3 text-sm text-muted-foreground">{codeNote || "Only the super admin can see this code."}</p>
+        )}
+      </div>
+
+      <div className="mt-4 rounded-2xl border border-border bg-background/40 p-4">
+        <div className="text-sm font-semibold">Mandatory signup video</div>
+        <p className="mt-1 text-xs text-muted-foreground">New users must watch this video in one stretch before their account is created. It plays only inside the platform, and the agreement box unlocks after 95% of the time you set. Earners can watch it again in their Videos tab. Leave the link blank to turn the video step off.</p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_7rem_7rem]">
+          <Field label="YouTube link"><input className={inputCls} placeholder="https://youtu.be/…" value={link} onChange={(e) => setLink(e.target.value)} /></Field>
+          <Field label="Minutes"><input type="number" min="0" step="1" className={inputCls} value={mins} onChange={(e) => setMins(e.target.value)} /></Field>
+          <Field label="Seconds"><input type="number" min="0" max="59" step="1" className={inputCls} value={secs} onChange={(e) => setSecs(e.target.value)} /></Field>
+        </div>
+        <button disabled={saving} className="btn-premium mt-4 disabled:opacity-60" onClick={saveVideo}>{saving ? "Saving…" : "Save signup video"}</button>
+      </div>
+
+      {confirmReset && (
+        <ModalAdmin onClose={() => !resetting && setConfirmReset(false)}>
+          <h3 className="font-display text-lg font-bold">Reset the admin referral code?</h3>
+          <p className="mt-2 text-sm text-muted-foreground">New users will no longer be able to sign up with <b className="font-mono text-foreground">{code}</b>. Accounts already created stay as they are, but they will no longer show as referred by Admin.</p>
+          <div className="mt-5 flex gap-2">
+            <button disabled={resetting} className="btn-premium flex-1 disabled:opacity-60" onClick={resetCode}>{resetting ? "Resetting…" : "Reset code"}</button>
+            <button disabled={resetting} className="btn-soft flex-1" onClick={() => setConfirmReset(false)}>Cancel</button>
+          </div>
+        </ModalAdmin>
+      )}
+    </Section>
+  );
+}
+
 function ScratchCardSettings({ value, onSaved }: { value: unknown; onSaved: () => void }) {
   const [cfg, setCfg] = useState<ScratchConfig>(() => scratchConfig(value));
   const [busy, setBusy] = useState(false);
@@ -2303,6 +2531,56 @@ function ScratchCardSettings({ value, onSaved }: { value: unknown; onSaved: () =
       </div>
       <button disabled={busy} className="btn-premium mt-4 disabled:opacity-60" onClick={() => saveConfig(cfg)}>{busy ? "Saving…" : "Save scratch card settings"}</button>
       <p className="mt-3 text-xs text-muted-foreground">Cashback is credited to the wallet the moment the earner scratches. Winners of the free +5 days sponsored task extension message your WhatsApp number above with their user ID and a screenshot, so you can extend their sponsored access.</p>
+    </Section>
+  );
+}
+
+function SmartCoinSettings({ value, onSaved }: { value: unknown; onSaved: () => void }) {
+  const saved = coinConfig(value);
+  const [rate, setRate] = useState("");
+  const [min, setMin] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  useEffect(() => {
+    const c = coinConfig(value);
+    setConfirming(false);
+    setRate(c ? String(c.rate) : "");
+    setMin(c ? String(c.min) : "");
+  }, [value]);
+
+  async function saveCoins() {
+    if (busy) return;
+    // The coin value is set once; after that only the minimum can change.
+    const r = saved ? saved.rate : Number(rate);
+    const m = Number(min);
+    if (!(r > 0) || Math.round(r * 10000) !== r * 10000) { toast.error("Enter the value of 1 coin in rupees, for example 0.25"); return; }
+    if (!Number.isInteger(m) || m < 1) { toast.error("Enter the minimum coins as a whole number"); return; }
+    if (!saved && !confirming) { setConfirming(true); return; }
+    setBusy(true);
+    const { error } = await supabase.rpc("dwc_set_coin_config" as any, { ...staffCreds(), p_rate: r, p_min: m } as any);
+    setBusy(false);
+    setConfirming(false);
+    if (error) { toast.error(isMissingFn(error) ? "Run the Smart Coins SQL update first." : error.message); return; }
+    toast.success("Smart Coins settings saved");
+    onSaved();
+  }
+
+  return (
+    <Section title="Smart Coins">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label={saved ? "Value of 1 coin (₹) — locked" : "Value of 1 coin (₹) — can be set only once"}><input type="number" min="0.0001" step="0.01" disabled={!!saved} className={`${inputCls} disabled:cursor-not-allowed disabled:opacity-60`} value={rate} onChange={(e) => { setRate(e.target.value); setConfirming(false); }} placeholder="e.g. 0.25" /></Field>
+        <Field label="Minimum coins to convert"><input type="number" min={1} step={1} className={inputCls} value={min} onChange={(e) => setMin(e.target.value)} placeholder="e.g. 50" /></Field>
+      </div>
+      {Number(rate) > 0 && <p className="mt-3 text-sm">Earners will see: <b className="text-gold">{coinsPerRupee(Number(rate))} coins = ₹1</b></p>}
+      {saved
+        ? <p className="mt-3 text-xs text-muted-foreground">1 coin = ₹{saved.rate} is locked and cannot be changed. You can still change the minimum coins.</p>
+        : <p className="mt-3 text-xs text-destructive">The value of 1 coin can be saved only once. After saving it can never be changed.</p>}
+      {confirming && !saved && <p className="mt-3 rounded-xl border border-destructive/50 p-3 text-sm">You are setting <b>1 coin = ₹{Number(rate)}</b> permanently. Press the button again to confirm.</p>}
+      <div className="mt-4 flex flex-wrap gap-2">
+        <button disabled={busy} className="btn-premium disabled:opacity-60" onClick={saveCoins}>{busy ? "Saving…" : saved ? "Save minimum coins" : confirming ? `Yes, lock 1 coin = ₹${Number(rate)} forever` : "Save Smart Coins settings"}</button>
+        {confirming && !saved && <button disabled={busy} className="rounded-xl border border-border px-4 py-2 text-sm" onClick={() => setConfirming(false)}>Cancel</button>}
+      </div>
+      <p className="mt-3 text-xs text-muted-foreground">{saved ? "Earners can convert their coins to wallet money from the Dashboard or Wallet." : "Not set yet — earners can collect coins but cannot convert them until you save these values."} Add coins to a task from the Tasks tab when creating it.</p>
     </Section>
   );
 }
