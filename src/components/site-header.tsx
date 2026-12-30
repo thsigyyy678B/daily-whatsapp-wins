@@ -13,6 +13,7 @@ import {
   BarChart3,
   UserRound,
   Gift,
+  PlayCircle,
 } from "lucide-react";
 
 export function SiteHeader() {
@@ -64,6 +65,9 @@ export function SiteHeader() {
   ];
 
   const isLoginPage = path === "/login";
+
+  // Earners have six header links, which only fit side by side on wide screens.
+  const wide = session?.role === "user";
 
   const homeHref =
     session?.role === "business" || businessPaths.includes(path)
@@ -123,7 +127,7 @@ export function SiteHeader() {
             </Link>
           )}
 
-          <nav className="hidden items-center gap-2 sm:flex">
+          <nav className={`hidden items-center gap-2 ${wide ? "lg:flex" : "sm:flex"}`}>
             {session ? (
               <>
                 <Link to={dashHref} className="btn-soft">
@@ -137,6 +141,9 @@ export function SiteHeader() {
                   </Link>
                   <Link to="/bonus" className="btn-soft">
                     <Gift className="h-4 w-4" /> Bonus
+                  </Link>
+                  <Link to="/videos" className="btn-soft">
+                    <PlayCircle className="h-4 w-4" /> Videos
                   </Link>
                   <Link to="/profile" className="btn-soft">
                     <UserRound className="h-4 w-4" /> Profile
@@ -168,7 +175,7 @@ export function SiteHeader() {
           </nav>
 
           <button
-            className="grid h-9 w-9 place-items-center rounded-full border border-border text-muted-foreground sm:hidden"
+            className={`grid h-9 w-9 place-items-center rounded-full border border-border text-muted-foreground ${wide ? "lg:hidden" : "sm:hidden"}`}
             onClick={() => setOpen((v) => !v)}
             aria-label="Toggle menu"
             aria-expanded={open}
@@ -182,7 +189,7 @@ export function SiteHeader() {
         </div>
 
         {open && (
-          <div className="glass mt-2 animate-fade-up rounded-2xl p-3 sm:hidden">
+          <div className={`glass mt-2 animate-fade-up rounded-2xl p-3 ${wide ? "lg:hidden" : "sm:hidden"}`}>
             <div className="flex flex-col gap-2">
               {session ? (
                 <>
@@ -197,6 +204,9 @@ export function SiteHeader() {
                     </Link>
                     <Link to="/bonus" className="btn-soft w-full">
                       <Gift className="h-4 w-4" /> Bonus
+                    </Link>
+                    <Link to="/videos" className="btn-soft w-full">
+                      <PlayCircle className="h-4 w-4" /> Videos
                     </Link>
                     <Link to="/profile" className="btn-soft w-full">
                       <UserRound className="h-4 w-4" /> Profile
@@ -232,4 +242,3 @@ export function SiteHeader() {
     </header>
   );
 }
-
