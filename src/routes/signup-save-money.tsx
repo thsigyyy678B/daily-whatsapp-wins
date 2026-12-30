@@ -5,9 +5,12 @@ import { SaveMoneyHeader } from "@/components/save-money-header";
 import { supabase } from "@/lib/supabase";
 import { randomCode, setSession } from "@/lib/session";
 import { toast } from "sonner";
-import { Check, Copy, FileText, KeyRound, PartyPopper, ShieldCheck, UserRound, Wrench } from "lucide-react";
+import { Check, Copy, FileText, KeyRound, PartyPopper, PlayCircle, ShieldCheck, UserRound, Wrench } from "lucide-react";
 import { PageShell, Field, inputCls, Spinner } from "@/components/ui-kit";
 import { CLOSED_MESSAGE, MAX_USERS, countRows } from "@/lib/limits";
+import { VideoGate } from "@/components/onboarding-video";
+import { VIDEO_SECONDS_SETTING, VIDEO_URL_SETTING, youtubeId } from "@/lib/onboarding-video";
+import { referralInsertFields, resolveReferral } from "@/lib/referral";
 
 export const Route = createFileRoute("/signup-save-money")({
   validateSearch: (search: Record<string, unknown>): { ref?: string } =>
@@ -36,7 +39,8 @@ const STEPS = [
   { n: 1, label: "Your details", icon: UserRound },
   { n: 2, label: "Terms", icon: FileText },
   { n: 3, label: "How it works", icon: ShieldCheck },
-  { n: 4, label: "Credentials", icon: KeyRound },
+  { n: 4, label: "Video", icon: PlayCircle },
+  { n: 5, label: "Credentials", icon: KeyRound },
 ];
 
 function SignupSaveMoney() {
@@ -58,6 +62,22 @@ function SignupSaveMoney() {
   const [full, setFull] = useState(false);
   const [maintenanceMode, setMaintenanceMode] = useState(false);
   const [settingsLoading, setSettingsLoading] = useState(true);
+  const [videoUrl, setVideoUrl] = useState("");
+  const [videoSeconds, setVideoSeconds] = useState(0);
+  const [checkingRef, setCheckingRef] = useState(false);
+  const hasVideo = youtubeId(videoUrl) !== null;
+
+  // Signup is referral-only: the code must belong to an active earner or be the current admin code.
+  async function continueFromDetails() {
+    if (checkingRef) return;
+    setCheckingRef(true);
+    try {
+      if (!(await resolveReferral(ref))) { toast.error("Enter a valid referral code. Signup is by referral only."); return; }
+      setStep(2);
+    } finally {
+      setCheckingRef(false);
+    }
+  }
 
   useEffect(() => {
     async function loadSettings() {
@@ -65,7 +85,7 @@ function SignupSaveMoney() {
         const { data, error } = await supabase
           .from("settings")
           .select("key,value")
-          .in("key", ["terms_url", "about_url", "maintenance_mode"]);
+          .in("key", ["terms_url", "about_url", "maintenance_mode", VIDEO_URL_SETTING, VIDEO_SECONDS_SETTING]);
 
         if (error) {
           toast.error("Could not check registration availability. Please try again.");
@@ -75,6 +95,8 @@ function SignupSaveMoney() {
         data?.forEach((r) => {
           if (r.key === "terms_url") setTermsUrl(String(r.value ?? ""));
           if (r.key === "about_url") setAboutUrl(String(r.value ?? ""));
+          if (r.key === VIDEO_URL_SETTING) setVideoUrl(String(r.value ?? ""));
+          if (r.key === VIDEO_SECONDS_SETTING) setVideoSeconds(Number(r.value) || 0);
           if (r.key === "maintenance_mode") {
             setMaintenanceMode(r.value === true || r.value === "true");
           }
@@ -144,21 +166,16 @@ function SignupSaveMoney() {
       const u = randomCode(4, true);
       const p = randomCode(4, true);
 
-      let referred_by: string | null = null;
-      if (ref.trim()) {
-        const { data } = await supabase
-          .from("app_users")
-          .select("username")
-          .eq("referral_code", ref.trim().toUpperCase())
-          .eq("save_money", true)
-          .maybeSingle();
-
-        if (data) referred_by = data.username;
+      const referral = await resolveReferral(ref);
+      if (!referral) {
+        toast.error("Enter a valid referral code. Signup is by referral only.");
+        setStep(1);
+        return;
       }
 
       const referral_code = randomCode(5);
       const { error } = await supabase.from("app_users").insert({
-        username: u, password: p, name, phone: phone.trim(), district: district.trim(), referral_code, referred_by,
+        username: u, password: p, name, phone: phone.trim(), district: district.trim(), referral_code, ...referralInsertFields(referral),
         can_sponsored: !freeOnly, save_money: true, upi_id: upi.trim(),
       });
 
@@ -168,7 +185,7 @@ function SignupSaveMoney() {
       }
 
       setCreds({ u, p });
-      setStep(4);
+      setStep(5);
     } finally {
       setBusy(false);
     }
@@ -204,7 +221,7 @@ function SignupSaveMoney() {
         </div>
       ) : (
         <div className="mx-auto w-full max-w-3xl px-5 py-12 sm:px-8">
-          <Stepper step={step} />
+          <Stepper step={step} hasVideo={hasVideo} />
 
           <div key={step} className="glass mt-8 animate-fade-up rounded-[1.75rem] p-7 sm:p-9">
             {step === 1 && (
@@ -233,14 +250,14 @@ function SignupSaveMoney() {
                   <Field label="UPI ID" hint="Your payouts are sent to this UPI ID." className="sm:col-span-2">
                     <input className={inputCls} placeholder="name@bank" value={upi} onChange={(e) => setUpi(e.target.value.trim())} />
                   </Field>
-                  <Field label="Save Money referral code" hint="Optional — counts for the friend who invited you.">
+                  <Field label="Referral code" hint="Required — signup is by referral only. Ask the person who invited you.">
                     <input className={`${inputCls} font-mono tracking-[0.25em] uppercase`} placeholder="ABCDE" value={ref} onChange={(e) => setRef(e.target.value.toUpperCase())} />
                   </Field>
                 </div>
 
                 <div className="mt-9 flex justify-end">
-                  <button className="btn-premium px-7 py-3" disabled={!name || !phone || !district.trim() || !upi.includes("@") || full} onClick={() => setStep(2)}>
-                    Continue
+                  <button className="btn-premium px-7 py-3" disabled={!name || !phone || !district.trim() || !upi.includes("@") || !ref.trim() || full || checkingRef} onClick={continueFromDetails}>
+                    {checkingRef ? "Checking code…" : "Continue"}
                   </button>
                 </div>
               </>
@@ -273,13 +290,25 @@ function SignupSaveMoney() {
                 onCheck={setAgree2}
                 checkLabel="I understand how tasks, approvals and payouts operate on this platform."
                 onBack={() => setStep(2)}
+                onNext={hasVideo ? () => setStep(4) : createAccount}
+                nextLabel={hasVideo ? "Continue" : busy ? "Creating account…" : "Create my account"}
+                busy={busy}
+              />
+            )}
+
+            {step === 4 && hasVideo && (
+              <VideoGate
+                eyebrow="Step 04"
+                url={videoUrl}
+                adminSeconds={videoSeconds}
+                onBack={() => setStep(3)}
                 onNext={createAccount}
                 nextLabel={busy ? "Creating account…" : "Create my account"}
                 busy={busy}
               />
             )}
 
-            {step === 4 && creds && (
+            {step === 5 && creds && (
               <>
                 <div className="icon-tile"><PartyPopper className="h-5 w-5" /></div>
                 <h1 className="mt-5 font-display text-3xl font-bold">Welcome to Save Money Club</h1>
@@ -358,10 +387,11 @@ function DocStep({
   );
 }
 
-function Stepper({ step }: { step: number }) {
+function Stepper({ step, hasVideo }: { step: number; hasVideo: boolean }) {
+  const steps = STEPS.filter((s) => hasVideo || s.n !== 4);
   return (
-    <ol className="glass grid grid-cols-4 gap-1 rounded-2xl p-2">
-      {STEPS.map((s) => {
+    <ol className="glass grid gap-1 rounded-2xl p-2" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }}>
+      {steps.map((s, index) => {
         const active = s.n === step;
         const done = s.n < step;
         return (
@@ -373,7 +403,7 @@ function Stepper({ step }: { step: number }) {
           >
             <s.icon className="h-4 w-4" />
             <span className="hidden text-[0.68rem] font-semibold uppercase tracking-[0.12em] sm:block">{s.label}</span>
-            <span className="text-[0.68rem] font-semibold sm:hidden">{s.n}</span>
+            <span className="text-[0.68rem] font-semibold sm:hidden">{index + 1}</span>
           </li>
         );
       })}
