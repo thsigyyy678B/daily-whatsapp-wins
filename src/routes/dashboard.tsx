@@ -8,7 +8,8 @@ import { getSession } from "@/lib/session";
 import { isMissingFn } from "@/lib/secure";
 import { toast } from "sonner";
 import { Field, inputCls } from "./login";
-import { CheckCircle2, Download, Eye, Wallet, MessageCircle, ScanLine, Wrench, Zap } from "lucide-react";
+import { CheckCircle2, Clock, Download, Eye, Flame, Hourglass, ListChecks, Users, Wallet, MessageCircle, ScanLine, Wrench, Zap } from "lucide-react";
+import { Badge, statusTone } from "@/components/ui-kit";
 import { DriveMedia } from "@/components/drive-media";
 import { driveToDownload } from "@/lib/supabase";
 import { isCommissionSalePackage } from "@/lib/commission-sale";
@@ -20,6 +21,10 @@ import { proofVerdict, readStatusViews, REUPLOAD_SCREENSHOT_MESSAGE } from "@/li
 import { instantoBenefit, useInstantoDelay } from "@/lib/instanto-delay";
 import { isDriveLinkPublic } from "@/lib/drive-access";
 import { TASK_HISTORY_DAYS, taskHistoryCutoff } from "@/lib/task-history";
+import { coinCount } from "@/lib/smart-coins";
+import { CoinIcon, SmartCoins } from "@/components/smart-coins";
+import { getPublicSettings } from "@/lib/settings-cache";
+import { leanSelect } from "@/lib/lean-select";
 
 export const Route = createFileRoute("/dashboard")({
   head: () => ({
@@ -34,6 +39,22 @@ export const Route = createFileRoute("/dashboard")({
   }),
   component: Dashboard,
 });
+
+// Only what the page shows is downloaded. The second list leaves out the Smart Coins columns for
+// databases where that update has not been run; leanSelect falls back to the full read after that.
+const TASK_BASE_COLUMNS = "id,type,name,image_url,required_views,payout,unlock_amount,max_takers,ends_at,district,caption_required,commission_sale,commission_phone,commission_percent,run_number";
+const TASK_COLUMN_SETS = [`${TASK_BASE_COLUMNS},coin_reward,hide_from_negative`, TASK_BASE_COLUMNS];
+const MY_TASK_BASE = "id,type,name,image_url,required_views,payout,caption_required,commission_sale,commission_phone,commission_percent";
+const ASSIGN_BASE_COLUMNS = "id,task_id,status,assigned_at,reject_reason,task_run,verification_status,verification_release_at,credited_amount";
+const ASSIGN_COLUMN_SETS = [
+  `${ASSIGN_BASE_COLUMNS},coins_credited,task:tasks(${MY_TASK_BASE},coin_reward)`,
+  `${ASSIGN_BASE_COLUMNS},task:tasks(${MY_TASK_BASE})`,
+];
+const LISTING_COLUMN_SETS = ["id,business_username,image_url,package_name,product_name,product_description,seller_commission,commission_sale_enabled,status"];
+// Tasks that ended longer ago than this are no longer downloaded for the task list; My Tasks keeps its own history.
+const ENDED_TASK_DAYS = 3;
+// When the slot-count database function is not installed yet, wait before asking for it again.
+let slotCountFnRetryAt = 0;
 
 const CAPTION_TASK_MESSAGE = "Caption is a part of this task which you can get from our WhatsApp group. If caption is missing, task will be rejected.";
 
@@ -54,13 +75,14 @@ type Task = {
   commission_percent?: number | null;
   run_number?: number;
   rescheduled_at?: string | null;
+  coin_reward?: number | null;
+  hide_from_negative?: boolean | null;
 };
 
 type Assign = {
   id: string;
   task_id: string;
   status: string;
-  whatsapp_number: string;
   assigned_at: string;
   reject_reason?: string | null;
   task_run?: number;
@@ -68,6 +90,7 @@ type Assign = {
   verification_release_at?: string | null;
   scanned_views?: number | null;
   credited_amount?: number | null;
+  coins_credited?: number | null;
   task?: Task;
 };
 
@@ -86,6 +109,40 @@ type CommissionListing = {
     phone: string;
   };
 };
+
+type TaskTag = { label: string; tone: "danger" | "warn" | "neutral"; icon: "clock" | "flame" | "users" };
+
+// Urgency labels shown on a task card: how few slots are left and how soon it ends.
+function taskTags(task: Task, takenCount: number, now = Date.now()): TaskTag[] {
+  const tags: TaskTag[] = [];
+  const max = Number(task.max_takers) || 0;
+  if (max > 0) {
+    const left = max - takenCount;
+    if (left === 1) tags.push({ label: "Last slot left", tone: "danger", icon: "users" });
+    else if (left > 1 && left <= 5) tags.push({ label: `Only ${left} slots left`, tone: "danger", icon: "users" });
+    else if (left > 5 && takenCount / max >= 0.7) tags.push({ label: "Filling fast", tone: "warn", icon: "flame" });
+  }
+  const end = task.ends_at ? Date.parse(task.ends_at) : NaN;
+  if (Number.isFinite(end)) {
+    const ms = end - now;
+    const hour = 60 * 60 * 1000;
+    if (ms <= 0) tags.push({ label: "Task ended", tone: "danger", icon: "clock" });
+    else if (ms < hour) tags.push({ label: `Ending in ${Math.max(1, Math.ceil(ms / 60000))} min`, tone: "danger", icon: "clock" });
+    else if (ms <= 24 * hour) {
+      const hours = Math.ceil(ms / hour);
+      tags.push({ label: `Ending in ${hours} ${hours === 1 ? "hour" : "hours"}`, tone: "danger", icon: "clock" });
+    } else if (ms <= 72 * hour) tags.push({ label: `Ends in ${Math.ceil(ms / (24 * hour))} days`, tone: "warn", icon: "clock" });
+  }
+  return tags;
+}
+
+const STATUS_LABEL: Record<string, string> = {
+  assigned: "Proof pending",
+  submitted: "Under review",
+  approved: "Approved",
+  rejected: "Rejected",
+};
+const statusLabel = (status: string) => STATUS_LABEL[status] ?? status;
 
 function Dashboard() {
   const nav = useNavigate();
@@ -146,10 +203,11 @@ function Dashboard() {
     // Release only due results; approval credits happen in the same database call.
     await supabase.rpc("dwc_release_due_verifications" as any, { p_username: s.username } as any);
 
-    const { data: t } = await supabase
-      .from("tasks")
-      .select("*")
-      .order("created_at", { ascending: false });
+    const endedCutoff = new Date(Date.now() - ENDED_TASK_DAYS * 24 * 60 * 60 * 1000).toISOString();
+    const { data: t } = await leanSelect<any>("dashboard-tasks", TASK_COLUMN_SETS, "*", (columns, lean) => {
+      const query = supabase.from("tasks").select(columns).order("created_at", { ascending: false });
+      return lean ? query.or(`ends_at.is.null,ends_at.gte.${endedCutoff}`) : query;
+    });
 
     // Show tasks in a randomised order. The shuffle happens here in the
     // browser on the rows already fetched, so Supabase runs no extra query.
@@ -175,61 +233,65 @@ function Dashboard() {
 
     // Use task_assignments table
     const historyCutoff = taskHistoryCutoff();
-    const { data: a } = await supabase
+    const { data: a } = await leanSelect<any>("dashboard-assignments", ASSIGN_COLUMN_SETS, "*, task:tasks(*)", (columns) => supabase
       .from("task_assignments")
-      .select("*, task:tasks(*)")
+      .select(columns)
       .eq("user_username", s.username)
       .gte("assigned_at", historyCutoff)
-      .order("assigned_at", { ascending: false });
+      .order("assigned_at", { ascending: false }));
 
     setMine(((a ?? []) as Assign[]).filter((assignment) => assignment.assigned_at >= historyCutoff));
 
     // Active takers count
     const taskIds = (t ?? []).map((task: any) => String(task.id));
-    const { data: counts } = taskIds.length
-      ? await supabase
-          .from("task_assignments")
-          .select("task_id,task_run")
-          .in("status", ["assigned", "submitted"])
-          .in("task_id", taskIds)
-      : { data: [] as any[] };
-
     const map: Record<string, number> = {};
-    const taskRuns = new Map((t ?? []).map((task: any) => [String(task.id), Number(task.run_number ?? 0)]));
-    (counts || []).forEach((row: any) => {
-      if (Number(row.task_run ?? 0) !== (taskRuns.get(String(row.task_id)) ?? 0)) return;
-      map[row.task_id] = (map[row.task_id] || 0) + 1;
-    });
+    let counted = taskIds.length === 0;
+    // The database adds up the taken slots and sends one small total per task.
+    if (!counted && Date.now() >= slotCountFnRetryAt) {
+      const { data: totals, error: totalsError } = await supabase.rpc("dwc_task_taker_counts" as any, { p_task_ids: taskIds } as any);
+      if (!totalsError && Array.isArray(totals)) {
+        (totals as any[]).forEach((row) => { map[String(row.task_id)] = Number(row.taken) || 0; });
+        counted = true;
+      } else if (isMissingFn(totalsError)) {
+        slotCountFnRetryAt = Date.now() + 10 * 60 * 1000;
+      }
+    }
+    // Until that function is installed (or if it fails), count from the rows as before.
+    if (!counted) {
+      const { data: counts } = await supabase
+        .from("task_assignments")
+        .select("task_id,task_run")
+        .in("status", ["assigned", "submitted"])
+        .in("task_id", taskIds);
+      const taskRuns = new Map((t ?? []).map((task: any) => [String(task.id), Number(task.run_number ?? 0)]));
+      (counts || []).forEach((row: any) => {
+        if (Number(row.task_run ?? 0) !== (taskRuns.get(String(row.task_id)) ?? 0)) return;
+        map[row.task_id] = (map[row.task_id] || 0) + 1;
+      });
+    }
     setTakers(map);
 
     // Read existing settings, including maintenance mode.
-    const { data: settings } = await supabase
-      .from("settings")
-      .select("key,value")
-      .in("key", ["free_tasks_per_24h", "max_free_tasks", "upi_id", "admin_whatsapp_number", "maintenance_mode", SPONSORED_UNLOCK_SETTING]);
+    // Maintenance mode is always read fresh; the display settings are reused for a few minutes.
+    const [{ data: maintenanceSetting }, settings] = await Promise.all([
+      supabase.from("settings").select("value").eq("key", "maintenance_mode").maybeSingle(),
+      getPublicSettings(["free_tasks_per_24h", "max_free_tasks", "upi_id", "admin_whatsapp_number", SPONSORED_UNLOCK_SETTING]),
+    ]);
+    const setting = (key: string) => settings.find((r) => r.key === key)?.value;
 
-    setUnlockMinimum(sponsoredUnlockMinimum(settings?.find((r) => r.key === SPONSORED_UNLOCK_SETTING)?.value));
-    settings?.forEach((r) => {
-      if (r.key === "free_tasks_per_24h" || r.key === "max_free_tasks") {
-        setMaxFree(Number(r.value) || 2);
-      }
-      if (r.key === "upi_id") {
-        setUpi(String(r.value ?? ""));
-      }
-      if (r.key === "maintenance_mode") {
-        setMaintenanceMode(r.value === true || r.value === "true");
-      }
-      if (r.key === "admin_whatsapp_number") {
-        setAdminWhatsApp(String(r.value ?? "").replace(/[^0-9]/g, ""));
-      }
-    });
+    setMaintenanceMode(maintenanceSetting?.value === true || maintenanceSetting?.value === "true");
+    setUnlockMinimum(sponsoredUnlockMinimum(setting(SPONSORED_UNLOCK_SETTING)));
+    // The limit saved in Admin wins; the older setting name is used only when that one is missing.
+    setMaxFree(Number(setting("free_tasks_per_24h")) || Number(setting("max_free_tasks")) || 2);
+    setUpi(String(setting("upi_id") ?? ""));
+    setAdminWhatsApp(String(setting("admin_whatsapp_number") ?? "").replace(/[^0-9]/g, ""));
 
     // Business campaign commission listings
-    const { data: campaigns } = await supabase
+    const { data: campaigns } = await leanSelect<any>("dashboard-listings", LISTING_COLUMN_SETS, "*", (columns) => supabase
       .from("campaigns")
-      .select("*")
+      .select(columns)
       .eq("status", "approved")
-      .order("created_at", { ascending: false });
+      .order("created_at", { ascending: false }));
 
     const eligible = (campaigns || []).filter((c: any) => {
       return (
@@ -305,7 +367,8 @@ function Dashboard() {
   // Free-only earners keep existing assignments but do not see new sponsored opportunities.
   const access = smcAccess(me, smcCriteria);
   const sponsoredAllowed = isSponsoredActive(me, accessNow) && (me?.save_money !== true || access.sponsored);
-  const visibleTasks = tasks.filter((t) => canSeeTask(t, me, access));
+  // Tasks the admin hid from marked earners are simply left out; nothing about the mark is shown.
+  const visibleTasks = tasks.filter((t) => canSeeTask(t, me, access) && !(t.hide_from_negative === true && me?.negative_mark === true));
   const commissionTasks = sponsoredAllowed ? visibleTasks.filter((t) => Boolean(t.commission_sale)) : [];
   const regularTasks = visibleTasks.filter((t) => !t.commission_sale && (sponsoredAllowed || t.type === "free"));
   const freeLocked = me?.save_money === true && !access.free;
@@ -329,40 +392,84 @@ function Dashboard() {
 
       <main className="mx-auto max-w-5xl px-4 py-8">
 
-        {/* Top bar with wallet balance and link to dedicated wallet page */}
-        <div className="glass mb-8 flex flex-wrap items-center justify-between gap-4 rounded-3xl p-6">
-          <div>
-            <div className="text-xs uppercase tracking-wider text-muted-foreground">
-              Welcome back
-            </div>
-            <div className="text-xl font-bold">{me?.name || me?.username}</div>
-            {isPremiumActive(me) && (
-              <div className="mt-1 inline-block rounded-full border border-primary/50 bg-primary/15 px-3 py-0.5 text-[0.7rem] font-bold uppercase tracking-widest text-primary">
-                ★ Premium user{me?.premium_expires_at ? ` · Until ${new Date(me.premium_expires_at).toLocaleDateString()}` : " · Lifetime"}
+        {/* Welcome card with wallet balance and a quick summary */}
+        <div className="glass relative mb-4 overflow-hidden rounded-3xl p-6 sm:p-7">
+          <div className="pointer-events-none absolute -top-24 -right-16 h-56 w-56 rounded-full bg-primary/15 blur-3xl" aria-hidden />
+          <div className="relative flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
+            <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-4">
+              <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl border border-primary/30 bg-primary/10 font-display text-2xl font-bold text-primary">
+                {String(me?.name || me?.username || "?").trim().charAt(0).toUpperCase()}
               </div>
-            )}
-            <div className="text-xs text-muted-foreground">
-              User ID: <span className="font-mono text-primary">{me?.username}</span>
+              <div className="min-w-0">
+                <div className="eyebrow">Welcome back</div>
+                <div className="mt-1 truncate font-display text-2xl font-bold">{me?.name || me?.username}</div>
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <span>User ID: <span className="font-mono text-primary">{me?.username}</span></span>
+                  {isPremiumActive(me) && (
+                    <span className="badge badge-success">
+                      ★ Premium user{me?.premium_expires_at ? ` · Until ${new Date(me.premium_expires_at).toLocaleDateString()}` : " · Lifetime"}
+                    </span>
+                  )}
+                  {me?.instanto_pro === true && <span className="badge badge-success"><Zap className="h-3 w-3" />Instanto Pro</span>}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 rounded-2xl border border-border bg-card/40 p-4 sm:justify-end sm:border-0 sm:bg-transparent sm:p-0">
+              <div className="sm:text-right">
+                <div className="text-[0.68rem] font-semibold uppercase tracking-[0.18em] text-muted-foreground">Wallet balance</div>
+                <div className="font-display text-3xl font-bold tabular-nums text-primary">
+                  ₹{Number(me?.wallet ?? 0).toLocaleString("en-IN")}
+                </div>
+              </div>
+              <Link to="/wallet" className="btn-premium flex shrink-0 items-center gap-2 text-sm">
+                <Wallet className="h-4 w-4" />
+                Open Wallet
+              </Link>
             </div>
           </div>
+          {me && me.coins != null && <div className="relative mt-5"><SmartCoins username={me.username} coins={me.coins} onDone={load} /></div>}
+        </div>
 
-          <div className="flex items-center gap-3">
-            <div className="text-right">
-              <div className="text-xs text-muted-foreground">Wallet balance</div>
-              <div className="text-2xl font-black text-primary">
-                ₹{me?.wallet ?? 0}
-              </div>
+        <div className="mb-8 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="glass rounded-2xl p-4">
+            <div className="flex items-center justify-between gap-2 text-[0.65rem] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+              <span>Free tasks · 24h</span><Clock className="h-4 w-4 shrink-0 text-primary" />
             </div>
-
-            <Link
-              to="/wallet"
-              className="btn-premium flex items-center gap-2 text-sm"
-            >
-              <Wallet className="h-4 w-4" />
-              Open Wallet
-            </Link>
+            <div className="mt-2 font-display text-2xl font-bold tabular-nums">{freeTakenLast24h}<span className="text-base text-muted-foreground"> / {maxFree}</span></div>
+            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
+              <div className={`h-full rounded-full ${freeLimitReached ? "bg-gold" : "bg-primary"}`} style={{ width: `${maxFree > 0 ? Math.min(100, (freeTakenLast24h / maxFree) * 100) : 0}%` }} />
+            </div>
+          </div>
+          <div className="glass rounded-2xl p-4">
+            <div className="flex items-center justify-between gap-2 text-[0.65rem] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+              <span>Proof pending</span><ListChecks className="h-4 w-4 shrink-0 text-primary" />
+            </div>
+            <div className="mt-2 font-display text-2xl font-bold tabular-nums">{mine.filter((a) => a.status === "assigned").length}</div>
+            <div className="mt-1 text-[0.7rem] text-muted-foreground">Tasks waiting for your screenshot</div>
+          </div>
+          <div className="glass rounded-2xl p-4">
+            <div className="flex items-center justify-between gap-2 text-[0.65rem] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+              <span>Under review</span><Hourglass className="h-4 w-4 shrink-0 text-primary" />
+            </div>
+            <div className="mt-2 font-display text-2xl font-bold tabular-nums">{mine.filter((a) => a.status === "submitted").length}</div>
+            <div className="mt-1 text-[0.7rem] text-muted-foreground">Results on the way</div>
+          </div>
+          <div className="glass rounded-2xl p-4">
+            <div className="flex items-center justify-between gap-2 text-[0.65rem] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+              <span>Approved</span><CheckCircle2 className="h-4 w-4 shrink-0 text-primary" />
+            </div>
+            <div className="mt-2 font-display text-2xl font-bold tabular-nums">{mine.filter((a) => a.status === "approved").length}</div>
+            <div className="mt-1 text-[0.7rem] text-muted-foreground">In the last {TASK_HISTORY_DAYS} days</div>
           </div>
         </div>
+
+        {freeLimitReached && (
+          <div className="mb-6 flex items-start gap-3 rounded-2xl border border-gold/30 bg-gold/10 p-4 text-xs text-gold">
+            <Clock className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>24h free limit reached — wait for slots to clear or take sponsored tasks.</span>
+          </div>
+        )}
 
         {me && me.instanto_pro !== true && <div className="mb-6 rounded-3xl border border-primary/30 bg-primary/10 p-5">
           <div className="flex items-start gap-3">
@@ -419,53 +526,44 @@ function Dashboard() {
           <SaveMoneyPanel me={me} criteria={smcCriteria} approvedFree={approvedOf("free")} approvedSponsored={approvedOf("paid")} onChanged={load} />
         )}
 
-        {/* Rolling 24-hour limit status banner */}
-        <div className="mb-6 rounded-2xl border border-border bg-card/40 p-4 text-xs text-muted-foreground">
-          Free tasks taken in last 24 hours:{" "}
-          <span className="font-semibold text-foreground">
-            {freeTakenLast24h} / {maxFree}
-          </span>
-          {freeLimitReached && (
-            <span className="ml-2 font-semibold text-amber-400">
-              (24h free limit reached — wait for slots to clear or take sponsored tasks)
-            </span>
-          )}
-        </div>
 
         {/* MY ACTIVE / RECENT TASKS */}
         {mine.length > 0 && (
           <section className="mb-10">
             <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
-              <h2 className="text-lg font-bold">My Tasks</h2>
+              <div>
+                <div className="eyebrow">Your work</div>
+                <h2 className="mt-1 font-display text-xl font-bold sm:text-2xl">My Tasks <span className="ml-1 align-middle text-sm font-semibold text-muted-foreground">{mine.length}</span></h2>
+              </div>
               <p className="text-xs text-muted-foreground">Task history is shown for {TASK_HISTORY_DAYS} days.</p>
             </div>
 
             <div className="grid gap-4 md:grid-cols-2">
               {mine.map((a) => (
                 <div key={a.id} className="glass rounded-3xl p-5">
-                  <div className="flex items-start gap-4">
+                  <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-4">
                     <DriveMedia
                       src={a.task?.image_url}
                       className="h-20 w-20 rounded-xl object-cover"
                     />
 
-                    <div className="flex-1">
-                      <div className="font-semibold">{a.task?.name}</div>
-                      {a.task?.caption_required === true && <div className="mt-2 rounded-xl border border-primary/30 bg-primary/10 p-3 text-xs leading-5 text-primary">{CAPTION_TASK_MESSAGE}</div>}
-                      <div className="text-xs text-muted-foreground">
-                        Views required: {a.task?.required_views} · Payout: ₹{a.task?.payout}
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge tone={statusTone(a.status)}>{statusLabel(a.status)}</Badge>
+                        <Badge>{a.task?.type === "paid" ? "Sponsored" : "Free"}</Badge>
                       </div>
-                      <div className="mt-2 text-xs">
-                        Status:{" "}
-                        <span className="font-semibold text-primary">
-                          {a.status}
-                        </span>
+                      <div className="mt-2 font-display font-semibold">{a.task?.name}</div>
+                      {a.task?.caption_required === true && <div className="mt-2 rounded-xl border border-primary/30 bg-primary/10 p-3 text-xs leading-5 text-primary">{CAPTION_TASK_MESSAGE}</div>}
+                      <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                        <span className="inline-flex items-center gap-1"><Eye className="h-3.5 w-3.5" />{a.task?.required_views} views</span>
+                        <span className="font-semibold text-primary">₹{a.task?.payout} payout</span>
+                        {coinCount(a.task?.coin_reward) > 0 && <span className="inline-flex items-center gap-1 font-semibold text-gold"><CoinIcon className="h-4 w-4 text-[0.55rem]" />+ {coinCount(a.task?.coin_reward)} coins</span>}
                       </div>
                       {a.status === "submitted" && a.verification_release_at && Date.parse(a.verification_release_at) > Date.now() && <div className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-xs text-amber-300">
                         Thank you for submission. Your result and any approved wallet credit will be released at {new Date(a.verification_release_at).toLocaleString()}. You can take other tasks now.
                       </div>}
                       {a.status === "approved" && a.verification_status === "approved" && <div className="mt-3 rounded-xl border border-primary/30 bg-primary/10 p-3 text-xs text-primary">
-                        Your task was approved · ₹{Number(a.credited_amount ?? a.task?.payout ?? 0).toLocaleString("en-IN")} credited to your wallet.
+                        Your task was approved · ₹{Number(a.credited_amount ?? a.task?.payout ?? 0).toLocaleString("en-IN")} credited to your wallet.{coinCount(a.coins_credited) > 0 ? ` + ${coinCount(a.coins_credited)} Smart Coins added.` : ""}
                       </div>}
                       {a.status === "rejected" && (
                         <div className="mt-3 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive-foreground">
@@ -619,9 +717,12 @@ function SectionTitle({
   subtitle: string;
 }) {
   return (
-    <div className="mb-4">
-      <h2 className="text-lg font-bold">{title}</h2>
-      <p className="text-xs text-muted-foreground">{subtitle}</p>
+    <div className="mb-5 flex items-center gap-3">
+      <span className="h-9 w-1 shrink-0 rounded-full bg-primary" aria-hidden />
+      <div className="min-w-0">
+        <h2 className="font-display text-xl font-bold sm:text-2xl">{title}</h2>
+        <p className="mt-0.5 text-xs text-muted-foreground">{subtitle}</p>
+      </div>
     </div>
   );
 }
@@ -653,7 +754,7 @@ function CommissionSaleCard({
 
   return (
     <>
-      <div className="glass flex flex-col justify-between rounded-3xl p-5">
+      <div className="glass card-lift flex flex-col justify-between rounded-3xl p-5">
         <div>
           <DriveMedia
             src={listing.image_url}
@@ -782,6 +883,7 @@ function TaskCard({
   const hasCapacity = (task.max_takers || 0) > 0;
   const full = hasCapacity && takenCount >= task.max_takers;
   const ended = Boolean(task.ends_at) && new Date(task.ends_at as string).getTime() <= Date.now();
+  const tags = full ? taskTags({ ...task, max_takers: 0 }, 0) : taskTags(task, takenCount);
 
   async function take() {
     if (ended) {
@@ -897,8 +999,8 @@ function TaskCard({
 
   return (
     <>
-      <div className="glass flex flex-col justify-between rounded-3xl p-5">
-        <div>
+      <div className="glass card-lift flex flex-col rounded-3xl p-5">
+        <div className="flex-1">
           <div className="relative">
             <DriveMedia
               src={task.image_url}
@@ -906,9 +1008,9 @@ function TaskCard({
             />
 
             <span
-              className={`absolute top-3 right-3 rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wider ${
+              className={`absolute top-3 left-3 rounded-full px-3 py-1 text-[0.65rem] font-bold uppercase tracking-wider shadow-lg ${
                 task.type === "paid"
-                  ? "bg-amber-400 text-black"
+                  ? "bg-gold text-background"
                   : "bg-primary text-primary-foreground"
               }`}
             >
@@ -916,44 +1018,67 @@ function TaskCard({
             </span>
           </div>
 
-          <div className="mt-3 flex flex-wrap items-center gap-2 font-semibold"><span>{task.name}</span>{task.caption_required === true && <span className="rounded-full border border-primary/40 bg-primary/10 px-2.5 py-1 text-[10px] font-semibold uppercase text-primary">Caption task</span>}</div>
+          {(tags.length > 0 || task.caption_required === true) && (
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {tags.map((tag) => (
+                <Badge key={tag.label} tone={tag.tone}>
+                  {tag.icon === "clock" ? <Clock className="h-3 w-3" /> : tag.icon === "flame" ? <Flame className="h-3 w-3" /> : <Users className="h-3 w-3" />}
+                  {tag.label}
+                </Badge>
+              ))}
+              {task.caption_required === true && <Badge tone="success">Caption task</Badge>}
+            </div>
+          )}
 
-          <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
-            <span>Views required: {task.required_views}</span>
-            <span className="font-bold text-primary">Payout: ₹{task.payout}</span>
+          <div className="mt-3 font-display text-base font-semibold leading-snug">{task.name}</div>
+
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <div className="rounded-2xl border border-border bg-card/40 px-3 py-2">
+              <div className="text-[0.62rem] font-semibold uppercase tracking-wider text-muted-foreground">Views needed</div>
+              <div className="mt-0.5 font-display text-lg font-bold tabular-nums">{task.required_views}</div>
+            </div>
+            <div className="rounded-2xl border border-primary/25 bg-primary/10 px-3 py-2">
+              <div className="text-[0.62rem] font-semibold uppercase tracking-wider text-muted-foreground">Payout</div>
+              <div className="mt-0.5 font-display text-lg font-bold tabular-nums text-primary">₹{task.payout}</div>
+              {coinCount(task.coin_reward) > 0 && <div className="mt-0.5 inline-flex items-center gap-1 text-xs font-bold text-gold"><CoinIcon className="h-4 w-4 text-[0.55rem]" />+ {coinCount(task.coin_reward)} coins</div>}
+            </div>
           </div>
 
           {task.type === "paid" && (
-            <div className="mt-1 text-xs text-amber-400">
-              Unlock fee: ₹{task.unlock_amount}
+            <div className="mt-2 flex items-center justify-between rounded-2xl border border-gold/30 bg-gold/10 px-3 py-2 text-xs text-gold">
+              <span>Unlock fee</span>
+              <span className="font-bold tabular-nums">₹{task.unlock_amount}</span>
+            </div>
+          )}
+
+          {hasCapacity && (
+            <div className="mt-3">
+              <div className="flex items-center justify-between text-[0.7rem] font-semibold">
+                <span className={full ? "text-destructive-foreground" : "text-muted-foreground"}>
+                  {full ? "Task fully occupied" : `${takenCount}/${task.max_takers} slots taken`}
+                </span>
+                {!full && <span className="text-foreground">{task.max_takers - takenCount} left</span>}
+              </div>
+              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
+                <div
+                  className={`h-full rounded-full ${full ? "bg-destructive" : "bg-primary"}`}
+                  style={{ width: `${Math.min(100, (takenCount / task.max_takers) * 100)}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {!assign && task.commission_sale && (
+            <div className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1 text-[11px] font-semibold text-primary">
+              <span>Includes + ₹{task.commission_percent} commission when sold</span>
             </div>
           )}
         </div>
 
-        {hasCapacity && (
-          <div
-            className={`mt-2 text-xs font-semibold ${
-              full ? "text-rose-400" : "text-muted-foreground"
-            }`}
-          >
-            {full
-              ? "Task fully occupied"
-              : `Taken ${takenCount}/${task.max_takers}`}
-          </div>
-        )}
-
-        {!assign && task.commission_sale && (
-          <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1 text-[11px] font-semibold text-primary">
-            <span>Includes + ₹{task.commission_percent} commission when sold</span>
-          </div>
-        )}
-
         {assign ? (
           <div className="mt-4 space-y-2">
 
-            <div className="text-xs">
-              Status: <span className="text-primary">{assign.status}</span>
-            </div>
+            <div><Badge tone={statusTone(assign.status)}>{statusLabel(assign.status)}</Badge></div>
 
             {task.caption_required === true && <div className="rounded-2xl border border-primary/30 bg-primary/10 p-3 text-xs leading-5 text-primary">{CAPTION_TASK_MESSAGE}</div>}
 
@@ -1307,6 +1432,5 @@ function Modal({
     document.body
   );
 }
-
 
 
