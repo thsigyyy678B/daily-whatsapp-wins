@@ -22,6 +22,7 @@ import { Route as SignupBusinessRouteImport } from './routes/signup-business'
 import { Route as SignupSaveMoneyRouteImport } from './routes/signup-save-money'
 import { Route as SignupUserRouteImport } from './routes/signup-user'
 import { Route as StatusRouteImport } from './routes/status'
+import { Route as VideosRouteImport } from './routes/videos'
 import { Route as WalletRouteImport } from './routes/wallet'
 
 const IndexRoute = IndexRouteImport.update({
@@ -89,6 +90,11 @@ const StatusRoute = StatusRouteImport.update({
   path: '/status',
   getParentRoute: () => rootRouteImport,
 } as any)
+const VideosRoute = VideosRouteImport.update({
+  id: '/videos',
+  path: '/videos',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WalletRoute = WalletRouteImport.update({
   id: '/wallet',
   path: '/wallet',
@@ -109,6 +115,7 @@ export interface FileRoutesByFullPath {
   '/signup-save-money': typeof SignupSaveMoneyRoute
   '/signup-user': typeof SignupUserRoute
   '/status': typeof StatusRoute
+  '/videos': typeof VideosRoute
   '/wallet': typeof WalletRoute
 }
 export interface FileRoutesByTo {
@@ -125,6 +132,7 @@ export interface FileRoutesByTo {
   '/signup-save-money': typeof SignupSaveMoneyRoute
   '/signup-user': typeof SignupUserRoute
   '/status': typeof StatusRoute
+  '/videos': typeof VideosRoute
   '/wallet': typeof WalletRoute
 }
 export interface FileRoutesById {
@@ -142,6 +150,7 @@ export interface FileRoutesById {
   '/signup-save-money': typeof SignupSaveMoneyRoute
   '/signup-user': typeof SignupUserRoute
   '/status': typeof StatusRoute
+  '/videos': typeof VideosRoute
   '/wallet': typeof WalletRoute
 }
 export interface FileRouteTypes {
@@ -160,6 +169,7 @@ export interface FileRouteTypes {
     | '/signup-save-money'
     | '/signup-user'
     | '/status'
+    | '/videos'
     | '/wallet'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -176,6 +186,7 @@ export interface FileRouteTypes {
     | '/signup-save-money'
     | '/signup-user'
     | '/status'
+    | '/videos'
     | '/wallet'
   id:
     | '__root__'
@@ -192,6 +203,7 @@ export interface FileRouteTypes {
     | '/signup-save-money'
     | '/signup-user'
     | '/status'
+    | '/videos'
     | '/wallet'
   fileRoutesById: FileRoutesById
 }
@@ -209,6 +221,7 @@ export interface RootRouteChildren {
   SignupSaveMoneyRoute: typeof SignupSaveMoneyRoute
   SignupUserRoute: typeof SignupUserRoute
   StatusRoute: typeof StatusRoute
+  VideosRoute: typeof VideosRoute
   WalletRoute: typeof WalletRoute
 }
 
@@ -305,6 +318,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StatusRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/videos': {
+      id: '/videos'
+      path: '/videos'
+      fullPath: '/videos'
+      preLoaderRoute: typeof VideosRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/wallet': {
       id: '/wallet'
       path: '/wallet'
@@ -329,6 +349,7 @@ const rootRouteChildren: RootRouteChildren = {
   SignupSaveMoneyRoute: SignupSaveMoneyRoute,
   SignupUserRoute: SignupUserRoute,
   StatusRoute: StatusRoute,
+  VideosRoute: VideosRoute,
   WalletRoute: WalletRoute,
 }
 export const routeTree = rootRouteImport
