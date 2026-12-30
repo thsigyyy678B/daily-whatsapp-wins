@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { supabase } from "./supabase";
+import { getPublicSettings } from "./settings-cache";
 
 export const INSTANTO_DELAY_SETTING = "instanto_delay_hours";
 export function instantoDelayHours(value: unknown): 0 | 1 | 3 {
@@ -14,8 +14,8 @@ export function useInstantoDelay(enabled = true) {
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    supabase.from("settings").select("value").eq("key", INSTANTO_DELAY_SETTING).maybeSingle().then(({ data }) => {
-      if (active) setHours(instantoDelayHours(data?.value));
+    void getPublicSettings([INSTANTO_DELAY_SETTING]).then((rows) => {
+      if (active) setHours(instantoDelayHours(rows[0]?.value));
     });
     return () => { active = false; };
   }, [enabled]);
