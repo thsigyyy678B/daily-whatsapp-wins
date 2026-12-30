@@ -8,6 +8,7 @@ import { isMissingFn } from "@/lib/secure";
 import { getPublicSettings } from "@/lib/settings-cache";
 import { SPONSORED_UNLOCK_SETTING, sponsoredUnlockMinimum } from "@/lib/sponsored-access";
 import { TOPUP_HOLD_SETTING, topupHoldDays, withdrawableBalance } from "@/lib/wallet-rules";
+import { SmartCoins } from "@/components/smart-coins";
 import { toast } from "sonner";
 import { Field, inputCls } from "./login";
 import { Gift, Info, MessageCircle, Share2, Wallet } from "lucide-react";
@@ -36,15 +37,20 @@ function WalletPage() {
   const [unlockMinimum, setUnlockMinimum] = useState<number | null>(null);
   const [holdDays, setHoldDays] = useState(30);
   const [withdrawable, setWithdrawable] = useState(0);
+  const [payoutDelayed, setPayoutDelayed] = useState(false);
 
   const load = useCallback(async () => {
     const s = getSession();
     if (!s || s.role !== "user") { nav({ to: "/login" }); return; }
-    const [{ data: u }, { data: settings }, { data: hist }] = await Promise.all([
+    const [{ data: u }, { data: settings }, { data: hist }, { data: waiting }] = await Promise.all([
       supabase.from("app_users").select("*").eq("username", s.username).maybeSingle(),
       getPublicSettings(["referral_percent", "upi_id", "admin_whatsapp_number", SPONSORED_UNLOCK_SETTING, TOPUP_HOLD_SETTING]).then((data) => ({ data })),
       supabase.from("wallet_history").select("amount,type,created_at").eq("user_username", s.username),
+      supabase.from("withdrawals").select("created_at").eq("user_username", s.username).eq("status", "pending").order("created_at", { ascending: true }).limit(1),
     ]);
+    // A pending withdrawal older than 24 hours gets a reassuring notice.
+    const oldest = Date.parse(String((waiting ?? [])[0]?.created_at ?? ""));
+    setPayoutDelayed(Number.isFinite(oldest) && Date.now() - oldest > 24 * 60 * 60 * 1000);
     setMe(u);
     setEarned((hist ?? []).reduce((t: number, r: any) => t + (Number(r.amount) > 0 ? Number(r.amount) : 0), 0));
     const minimum = sponsoredUnlockMinimum(settings?.find((r) => r.key === SPONSORED_UNLOCK_SETTING)?.value);
@@ -67,6 +73,12 @@ function WalletPage() {
     <div className="min-h-screen">
       <SiteHeader />
       <div className="mx-auto max-w-3xl px-6 py-10">
+        {payoutDelayed && (
+          <div role="status" className="mb-5 rounded-2xl border border-primary/30 bg-primary/10 p-4 text-sm">
+            <div className="flex items-center gap-2 font-display font-bold text-primary"><Info className="h-4 w-4 shrink-0" /> Bank processing notice</div>
+            <p className="mt-2 leading-6 text-muted-foreground">Your withdrawal is in the queue with our banking partner. Due to a processing delay on the bank's side, it is taking a little longer than usual. Please be assured that your payment is safe and will reach your account soon. Thank you for your patience.</p>
+          </div>
+        )}
         <div className="glass glow-emerald rounded-3xl p-8 text-center">
           <div className="mb-5 font-display text-xs font-semibold uppercase tracking-[0.22em] text-gradient-emerald">Daily WhatsApp Challenge <span className="text-muted-foreground">— network dot com</span></div>
           <div className="font-display text-xl font-bold">{me.name}</div>
@@ -79,6 +91,7 @@ function WalletPage() {
             <div className="rounded-2xl bg-background/40 p-3"><div className="text-[0.65rem] uppercase tracking-widest text-muted-foreground">Days since joined</div><div className="mt-1 font-display text-xl font-bold">{me.created_at ? Math.max(0, Math.floor((Date.now() - new Date(me.created_at).getTime()) / 86400000)) : 0}</div></div>
             <div className="rounded-2xl bg-background/40 p-3"><div className="text-[0.65rem] uppercase tracking-widest text-muted-foreground">Amount earned</div><div className="mt-1 font-display text-xl font-bold text-primary">₹{earned.toFixed(2)}</div></div>
           </div>
+          {me.coins != null && <div className="mt-3"><SmartCoins username={me.username} coins={me.coins} onDone={load} /></div>}
           <div className="mt-6 flex flex-wrap justify-center gap-2">
             <ReferralBtn code={me.referral_code} pct={refPct} />
             <TopupBtn me={me} upi={upi} whatsapp={adminWhatsApp} unlockMinimum={unlockMinimum} />
@@ -315,7 +328,7 @@ function HistoryBtn({ username, name, district }: { username: string; name?: str
   const [limit, setLimit] = useState(50);
   useEffect(() => {
     if (!open) return;
-    supabase.from("wallet_history").select("*").eq("user_username", username).order("created_at", { ascending: false }).limit(limit + 1).then(({ data }) => setRows(data ?? []));
+    supabase.from("wallet_history").select("id,type,note,amount,created_at").eq("user_username", username).order("created_at", { ascending: false }).limit(limit + 1).then(({ data }) => setRows(data ?? []));
   }, [open, username, limit]);
   return (
     <>
@@ -329,7 +342,7 @@ function HistoryBtn({ username, name, district }: { username: string; name?: str
           <div className="mt-4 max-h-96 space-y-2 overflow-y-auto">
             {rows.slice(0, limit).map((r) => (
               <div key={r.id} className="flex justify-between rounded-xl bg-background/40 p-3 text-sm">
-                <div><div>{r.type === "admin_credit" || r.type === "bonus" ? "Admin credited" : r.type === "smc_bonus" ? "Save Money bonus" : r.type === "scratch_cashback" ? "Scratch card cashback" : r.type}</div><div className="text-xs text-muted-foreground">{r.note}</div></div>
+                <div><div>{r.type === "admin_credit" || r.type === "bonus" ? "Admin credited" : r.type === "smc_bonus" ? "Save Money bonus" : r.type === "scratch_cashback" ? "Scratch card cashback" : r.type === "coin_convert" ? "Smart Coins converted" : r.type}</div><div className="text-xs text-muted-foreground">{r.note}</div></div>
                 <div className={r.amount >= 0 ? "text-primary" : "text-destructive-foreground/80"}>{r.amount >= 0 ? "+" : ""}₹{r.amount}</div>
               </div>
             ))}
