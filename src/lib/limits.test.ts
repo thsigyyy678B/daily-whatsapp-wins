@@ -3,7 +3,8 @@ import { describe, it } from "node:test";
 import {
   calculateBusinessMonthlyDue,
   MAX_BUSINESSES,
-  MAX_TASKS_PER_TYPE,
+  MAX_FREE_TASKS,
+  MAX_PAID_TASKS,
   MAX_USERS,
 } from "@/lib/limits";
 
@@ -16,8 +17,9 @@ describe("business capacity and monthly due", () => {
     assert.equal(MAX_USERS, 250);
   });
 
-  it("allows up to 50 free tasks and 50 sponsored tasks", () => {
-    assert.equal(MAX_TASKS_PER_TYPE, 50);
+  it("allows up to 35 free tasks and 165 sponsored tasks", () => {
+    assert.equal(MAX_FREE_TASKS, 35);
+    assert.equal(MAX_PAID_TASKS, 165);
   });
 
   it("calculates the live business due from current accounts and package purchases", () => {

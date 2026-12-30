@@ -27,7 +27,8 @@ import {
   BUSINESS_COUNT_CHANGED_EVENT,
   calculateBusinessMonthlyDue,
   MAX_BUSINESSES,
-  MAX_TASKS_PER_TYPE,
+  MAX_FREE_TASKS,
+  MAX_PAID_TASKS,
   MAX_USERS,
   countRows,
   isPremiumActive,
@@ -884,7 +885,8 @@ function TasksTab() {
 
   async function add() {
     const active = rows.filter((r) => r.type === type).length;
-    if (active >= MAX_TASKS_PER_TYPE) { toast.error(`Max ${MAX_TASKS_PER_TYPE} ${type} tasks reached. Delete one first.`); return; }
+    const limit = type === "free" ? MAX_FREE_TASKS : MAX_PAID_TASKS;
+    if (active >= limit) { toast.error(`Max ${limit} ${type} tasks reached. Delete one first.`); return; }
     if (f.commission_sale && (!f.commission_phone.trim() || !f.commission_percent)) {
       toast.error("Please enter both commission amount and contact phone number.");
       return;
@@ -1024,7 +1026,7 @@ function TasksTab() {
       <div className="glass rounded-3xl p-6">
         <div className="flex gap-2">
           {(["free", "paid"] as const).map((k) => (
-            <button key={k} onClick={() => setType(k)} className={`rounded-full px-4 py-1.5 text-sm ${type === k ? "bg-primary text-primary-foreground" : "bg-secondary"}`}>{k.toUpperCase()} ({rows.filter((r) => r.type === k).length}/{MAX_TASKS_PER_TYPE})</button>
+            <button key={k} onClick={() => setType(k)} className={`rounded-full px-4 py-1.5 text-sm ${type === k ? "bg-primary text-primary-foreground" : "bg-secondary"}`}>{k.toUpperCase()} ({rows.filter((r) => r.type === k).length}/{k === "free" ? MAX_FREE_TASKS : MAX_PAID_TASKS})</button>
           ))}
         </div>
         <div className="mt-4 grid gap-3 sm:grid-cols-2">

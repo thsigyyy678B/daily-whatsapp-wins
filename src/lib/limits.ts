@@ -1,7 +1,8 @@
 // Platform capacity. Raise these values in code to accept more signups.
 export const MAX_USERS = 500;
 export const MAX_BUSINESSES = 50;
-export const MAX_TASKS_PER_TYPE = 100;
+export const MAX_FREE_TASKS = 35;
+export const MAX_PAID_TASKS = 165;
 export const BUSINESS_MONTHLY_DUE_PER_ACCOUNT = 50;
 export const BUSINESS_COUNT_CHANGED_EVENT = "business-count-changed";
 
